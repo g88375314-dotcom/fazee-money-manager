@@ -2,6 +2,8 @@ import './style.css';
 import { all, batch, openDb, run, setting } from './db';
 import { backup, restore } from './backup';
 import { chat } from './chat';
+import { backupDue, safetySettings, unlock, viewReceipt } from './safety';
+import { aiSettings, readPending, retry } from './ai';
 import { statsScreen } from './stats';
 import { budgetScreen, summary } from './budget';
 import { udhaarScreen } from './udhaar';
@@ -51,7 +53,9 @@ async function render() {
     screen.querySelector('.balances')!.after(h);
     const line = await summary({ esc, rs, now, refresh: render });
     if (line) h.insertAdjacentHTML('beforebegin', `<div class="card">${line}</div>`);
+    if (await backupDue()) h.insertAdjacentHTML('afterend', '<small>No backup in the last 7 days. Go to More &gt; Back up.</small>');
     screen.scrollTop = screen.scrollHeight;
+    readPending(now().slice(0, 10)).then((changed) => { if (changed && tab === 'chat') render(); });
   } else if (tab === 'history') {
     const rows = await all(`SELECT t.*, c.name category, f.name source, d.name target FROM transactions t
       LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN accounts f ON f.id=t.from_acc
@@ -66,8 +70,10 @@ async function render() {
       $('list').innerHTML = shown.map((r) => `<div class="card"><b>${rs(r.amount)}</b> ${r.type} ${esc(r.category)}
         <small>${esc([r.source, r.target].filter(Boolean).join(' to '))}, ${r.date.replace('T', ' ')} ${esc(r.comment)}</small>
         ${['correction', 'lend', 'receive', 'borrow', 'repay'].includes(r.type) ? '' : `<button data-edit="${r.id}">Edit</button>`}
+        <button data-receipt="${r.id}">Receipt</button>
         <button data-del="${r.id}">Delete</button></div>`).join('') || '<p>No entries found.</p>';
       $('list').querySelectorAll<HTMLButtonElement>('button').forEach((b) => (b.onclick = async () => {
+        if (b.dataset.receipt) return viewReceipt(Number(b.dataset.receipt), () => toast('Receipt saved'));
         const row = rows.find((r) => r.id === Number(b.dataset.edit ?? b.dataset.del));
         if (b.dataset.edit) return form(row);
         await run('UPDATE transactions SET deleted=1 WHERE id=?', [row.id]);
@@ -108,6 +114,8 @@ async function render() {
       }
       await render();
     }));
+    await aiSettings(screen, toast);
+    await safetySettings(screen, toast, render);
   } else {
     screen.innerHTML = '<p class="empty">Arrives in a later stage.</p>';
   }
@@ -195,4 +203,10 @@ for (const [id, label] of [['chat', 'Chat'], ['udhaar', 'Udhaar'], ['budget', 'B
   $<HTMLElement>('tabs').append(b);
 }
 window.addEventListener('unhandledrejection', (e) => toast('Not saved: ' + (e.reason?.message ?? e.reason)));
-openDb().then(render).catch((e) => ($<HTMLElement>('screen').textContent = 'Database could not open: ' + e.message));
+window.addEventListener('online', () => { retry(); if (tab === 'chat') render(); });
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (Date.now() - hiddenAt > 30000) unlock();
+});
+unlock().then(openDb).then(render).catch((e) => ($<HTMLElement>('screen').textContent = 'Database could not open: ' + e.message));

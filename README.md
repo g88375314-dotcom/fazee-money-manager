@@ -111,3 +111,28 @@ Run `git pull`, back up, copy the files, commit, push and install over the old a
 1. Add up one month in History by hand; it matches Stats.
 2. Choose an empty month: it says there is no spending.
 3. Each suggestion shows its numbers and can be dismissed.
+
+## Stage 7: AI (optional)
+Back up first, then update as before. In More > AI: choose Yes, keep the Gemini address (or use another OpenAI-compatible one), type a model name from your provider's current list and paste your key.
+
+1. Offline, type an unusual sentence; reconnect and confirm it.
+2. Use a wrong key: an error shows and the message stays pending.
+3. Ask "how much on food this month?" (works offline).
+
+## Stage 8: update and test
+Back up first, then update as before. Try:
+- teach chai = tea 100 cash   (tap Learn, then type: chai)
+- change the last one to 600
+- delete that
+- my cash is actually 4000
+- set food budget 10000 from 1 January
+- can i spend 3000 today?
+- find petrol
+
+## Stage 9: update and test
+Back up first, then update as before.
+
+1. History > Receipt: add a photo, then open it.
+2. More > Back up: save the file to Drive and check it is there. Only then clear the app's data, restore and compare balances.
+3. More > Excel export: open the file and check totals.
+4. Turn on the lock, save the recovery code, close and reopen.

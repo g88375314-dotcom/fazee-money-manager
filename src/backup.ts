@@ -1,6 +1,6 @@
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import { all, batch, setting } from './db';
+import { all, batch, run, setting } from './db';
 
 const tables: Record<string, string[]> = {
   accounts: ['id', 'name', 'opening'],
@@ -10,8 +10,10 @@ const tables: Record<string, string[]> = {
   budgets: ['id', 'category_id', 'amount', 'start', 'end', 'rollover'],
   recurring: ['id', 'name', 'amount', 'category_id', 'acc', 'next', 'day'],
   goals: ['id', 'name', 'target', 'saved'],
-  messages: ['id', 'text', 'created', 'status'],
+  messages: ['id', 'text', 'created', 'status', 'ai'],
   learned: ['word', 'category'],
+  shortcuts: ['word', 'text'],
+  receipts: ['tx', 'data'],
   settings: ['key', 'value'],
 };
 
@@ -23,6 +25,7 @@ export async function backup() {
     data: JSON.stringify(data), directory: Directory.Cache, encoding: Encoding.UTF8,
   });
   await Share.share({ title: 'Fazee backup', files: [uri] });
+  await run("INSERT OR REPLACE INTO settings VALUES('last_backup',?)", [String(Date.now())]);
 }
 
 export async function restore(file: File): Promise<boolean> {

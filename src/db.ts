@@ -22,6 +22,12 @@ ALTER TABLE transactions ADD COLUMN person_id INTEGER;
 CREATE TABLE budgets(id INTEGER PRIMARY KEY, category_id INTEGER, amount INTEGER NOT NULL, start TEXT NOT NULL, end TEXT, rollover INTEGER NOT NULL);
 CREATE TABLE recurring(id INTEGER PRIMARY KEY, name TEXT NOT NULL, amount INTEGER NOT NULL, category_id INTEGER, acc INTEGER, next TEXT NOT NULL, day INTEGER NOT NULL);
 CREATE TABLE goals(id INTEGER PRIMARY KEY, name TEXT NOT NULL, target INTEGER NOT NULL, saved INTEGER NOT NULL);
+`, `
+ALTER TABLE messages ADD COLUMN ai TEXT;
+`, `
+CREATE TABLE shortcuts(word TEXT PRIMARY KEY, text TEXT NOT NULL);
+`, `
+CREATE TABLE receipts(tx INTEGER PRIMARY KEY, data TEXT NOT NULL);
 `];
 
 export async function openDb() {

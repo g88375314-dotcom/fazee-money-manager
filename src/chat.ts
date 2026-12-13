@@ -1,5 +1,7 @@
 import { all, batch, run } from './db';
 import { parse } from './parser';
+import { apply, card, detect, revert } from './powers';
+import { aiError, isQuestion, localQuery } from './ai';
 import { UDHAAR, parseUdhaar, people, unclear } from './udhaar';
 
 type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string;
@@ -18,7 +20,28 @@ export async function chat(screen: HTMLElement, c: Ctx) {
       `<option value="${c.esc(v)}" ${v === value ? 'selected' : ''}>${c.esc(l)}</option>`).join('')}</select>`;
   const accList = accounts.map((a): [number, string] => [a.id, a.name]);
 
+  const spends = await all(`SELECT t.type, t.amount, substr(t.date,1,10) d, lower(COALESCE(c.name,'') || ' ' || t.comment) words
+    FROM transactions t LEFT JOIN categories c ON c.id=t.category_id WHERE t.deleted=0 AND t.type IN('expense','fee','refund')`);
+  const pending = (await all("SELECT COUNT(*) n FROM messages WHERE status='pending'"))[0].n;
+  const shortcuts = await all('SELECT * FROM shortcuts');
+  const frequent = await all("SELECT text FROM messages WHERE status='done' GROUP BY lower(text) HAVING COUNT(*)>1 ORDER BY COUNT(*) DESC LIMIT 4");
+  const chips: string[] = [...new Set<string>([...shortcuts.map((s) => s.word), ...frequent.map((r) => r.text)])].slice(0, 6);
+  const commands: Record<number, string> = {};
+  for (const m of messages) if (m.status === 'cmd' || m.status === 'applied') commands[m.id] = await card(m, c, accounts, c.now());
+  const todays = spends.filter((t) => t.d === c.now().slice(0, 10));
+  // Same amount and type saved in the last 10 minutes.
+  const twice = (m: any, items: any[]) => items.some((i) => saved.some((t) => t.amount === i.amount && t.type === i.type
+    && Math.abs(Date.parse(m.created) - Date.parse(t.date)) <= 600000));
   const reply = (m: any) => {
+    if (commands[m.id]) return commands[m.id];
+    if (m.status === 'question') {
+      const q = localQuery(m.text, c.now().slice(0, 10)) ?? (m.ai ? JSON.parse(m.ai) : null);
+      // The app does the arithmetic, never the AI.
+      const total = q && spends.filter((t) => t.d.slice(0, q.from.length) >= q.from && t.d.slice(0, q.to.length) <= q.to
+        && t.words.includes(q.term.toLowerCase())).reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0);
+      return `<div class="card">${q ? `${c.esc(q.term || 'All spending')} (${c.esc(q.from)}${q.to !== q.from ? ' to ' + c.esc(q.to) : ''}): <b>${c.rs(total)}</b>`
+        : 'I need AI for this question. Try: how much on petrol this month?'}<br><button data-drop="${m.id}">Dismiss</button></div>`;
+    }
     if (m.status === 'done') {
       const rows = saved.filter((t) => t.message_id === m.id);
       if (!rows.length) return '<div class="card">Removed.</div>';
@@ -33,8 +56,9 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     let r = u ? { items: u, why: '' } : parse(m.text, m.created, learned, cats);
     const asked = r.items.length === 1 && !r.items[0].type && !r.items[0].category ? unclear(m.text, m.created) : null;
     if (asked) r = { items: asked, why: '' };
+    if (m.ai && !u && (!r.items.length || r.items.some((i) => !i.type))) r = { items: JSON.parse(m.ai), why: '' };
     if (!r.items.length) return `<div class="card">Pending. ${r.why}<br><button data-drop="${m.id}">Dismiss</button></div>`;
-    return `<div class="card" data-msg="${m.id}">${r.items.map((i) => {
+    return `<div class="card" data-msg="${m.id}">${twice(m, r.items) ? '<small>⚠ You saved the same amount a few minutes ago.</small>' : ''}${r.items.map((i) => {
       // similar names: leave blank so the user chooses
       const like = persons.filter((x) => x.name.toLowerCase().startsWith((i.person ?? '').toLowerCase()));
       const exact = like.find((x) => x.name.toLowerCase() === i.person?.toLowerCase());
@@ -56,24 +80,46 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     }).join('')}<button class="primary" data-ok="${m.id}">Confirm</button> <button data-drop="${m.id}">Dismiss</button></div>`;
   };
 
-  screen.innerHTML = `<ul class="balances">${accounts.map((a) => `<li>${c.esc(a.name)}<b>${c.rs(a.balance)}</b></li>`).join('')}</ul>
+  screen.innerHTML = `${pending ? `<small>${pending} pending</small>` : ''}${aiError ? `<small>${c.esc(aiError)}</small>` : ''}<ul class="balances">${accounts.map((a) => `<li>${c.esc(a.name)}<b>${c.rs(a.balance)}</b></li>`).join('')}</ul>
     ${messages.map((m) => `<p class="bubble mine">${c.esc(m.text)}</p>${reply(m)}`).join('')
       || '<p class="bubble">Try: “Paid 500 cash for petrol”.</p>'}
+    <button id="allok">Confirm all AI entries</button>
+    ${c.now().slice(11, 13) >= '18' && todays.length ? `<div class="card">Today: ${todays.length} entries, ${c.rs(todays.reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0))} spent.</div>` : ''}
+    <div class="chips">${chips.map((x) => `<button data-chip="${c.esc(x)}">${c.esc(x)}</button>`).join('')}</div>
+    <datalist id="past">${chips.map((x) => `<option value="${c.esc(x)}">`).join('')}</datalist>
     <div class="composer"><button id="add" aria-label="Manual entry">+</button>
-    <input id="text" placeholder="Type an entry"><button id="send">Send</button></div>`;
+    <input id="text" list="past" placeholder="Type an entry"><button id="send">Send</button></div>`;
   screen.scrollTop = screen.scrollHeight;
   const $ = (id: string) => screen.querySelector<HTMLInputElement>('#' + id)!;
   const on = (sel: string, fn: (b: HTMLButtonElement) => unknown) =>
     screen.querySelectorAll<HTMLButtonElement>(sel).forEach((b) => (b.onclick = () => void fn(b)));
   $('add').onclick = c.add;
+  const fromAi = messages.filter((m) => m.status === 'pending' && m.ai)
+    .map((m) => screen.querySelector<HTMLButtonElement>(`[data-ok="${m.id}"]`)).filter(Boolean);
+  $('allok').hidden = fromAi.length < 2;
+  $('allok').onclick = () => fromAi.forEach((b) => b!.click());
   const send = async () => {
     const text = $('text').value.trim();
     if (!text) return;
     $('text').value = '';
-    await run("INSERT INTO messages(text,created,status) VALUES(?,?,'pending')", [text, c.now()]);
+    const command = await detect(text, c.now());
+    const short = shortcuts.find((s) => s.word === text.toLowerCase());
+    const stored = short ? `${text}, ${short.text}` : text;
+    await run('INSERT INTO messages(text,created,status,ai) VALUES(?,?,?,?)', [stored, c.now(),
+      command ? 'cmd' : isQuestion(stored) ? 'question' : 'pending', command ? JSON.stringify(command) : null]);
     await c.refresh();
   };
   $('send').onclick = send;
+  on('[data-chip]', (b) => { $('text').value = b.dataset.chip!; return send(); });
+  on('[data-run]', async (b) => {
+    b.disabled = true;
+    await apply(messages.find((m) => m.id === Number(b.dataset.run)), accounts, c.now());
+    await c.refresh();
+  });
+  on('[data-revert]', async (b) => {
+    await revert(messages.find((m) => m.id === Number(b.dataset.revert)));
+    await c.refresh();
+  });
   $('text').onkeydown = (e) => { if (e.key === 'Enter') send(); };
   on('[data-type]', (b) => b.parentElement!.querySelectorAll('button')
     .forEach((x) => x.setAttribute('aria-pressed', String(x === b))));
