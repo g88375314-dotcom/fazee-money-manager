@@ -28,6 +28,9 @@ ALTER TABLE messages ADD COLUMN ai TEXT;
 CREATE TABLE shortcuts(word TEXT PRIMARY KEY, text TEXT NOT NULL);
 `, `
 CREATE TABLE receipts(tx INTEGER PRIMARY KEY, data TEXT NOT NULL);
+`, `
+ALTER TABLE accounts ADD COLUMN hidden INTEGER;
+ALTER TABLE transactions ADD COLUMN settles INTEGER;
 `];
 
 export async function openDb() {

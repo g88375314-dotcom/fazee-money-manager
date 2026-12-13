@@ -29,6 +29,9 @@ export function takeDate(text: string, created: string): [string, string] {
   return [text.replace(m[0], ''), `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${created.slice(11)}`];
 }
 
+let custom: { id: number; name: string }[] = [];
+export const setAccounts = (rows: { id: number; name: string }[]) => (custom = rows.filter((a) => a.id > 3));
+
 export function parse(message: string, created: string, learned: Record<string, string>, names: string[]): Result {
   if (/\b(udhaa?r|qarz|loan|lent|lend|borrow\w*|returned|gave\b.*\bto)\b/i.test(message))
     return { items: [], why: 'I could not tell who gave whom. Add it in the Udhaar tab.' };
@@ -73,6 +76,9 @@ export function parse(message: string, created: string, learned: Record<string, 
     const comment = part.replace(nums[0]!, '')
       .replace(/\b(paid|spent|bought|cash|bank|rs|rupees|for|from|on|ka|ke|ki|pe|se)\b/gi, '')
       .replace(/\s+/g, ' ').replace(/^[ ,]+|[ ,]+$/g, '');
+    const own = custom.find((a) => t.includes(a.name.toLowerCase()));
+    if (own && type === 'transfer' && !t.includes('from ' + own.name.toLowerCase())) { to = own.id; if (acc === own.id) acc = 1; }
+    else if (own) acc = own.id;
     items.push({ type, amount, acc, to, category, comment, date });
   }
   return { items };

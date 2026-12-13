@@ -3,9 +3,9 @@ import { Share } from '@capacitor/share';
 import { all, batch, run, setting } from './db';
 
 const tables: Record<string, string[]> = {
-  accounts: ['id', 'name', 'opening'],
+  accounts: ['id', 'name', 'opening', 'hidden'],
   categories: ['id', 'name', 'hidden'],
-  transactions: ['id', 'type', 'amount', 'from_acc', 'to_acc', 'category_id', 'comment', 'date', 'deleted', 'message_id', 'person_id'],
+  transactions: ['id', 'type', 'amount', 'from_acc', 'to_acc', 'category_id', 'comment', 'date', 'deleted', 'message_id', 'person_id', 'settles'],
   people: ['id', 'name', 'due'],
   budgets: ['id', 'category_id', 'amount', 'start', 'end', 'rollover'],
   recurring: ['id', 'name', 'amount', 'category_id', 'acc', 'next', 'day'],

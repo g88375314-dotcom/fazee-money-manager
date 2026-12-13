@@ -53,36 +53,121 @@ async function remind(id: number, name: string, due: string) {
   await LocalNotifications.schedule({ notifications: [{ id, title: 'Udhaar reminder', body: `Due today: ${name}`, schedule: { at } }] });
 }
 
-export async function udhaarScreen(screen: HTMLElement, c: { esc: (s: unknown) => string; rs: (p: number) => string;
-  now: () => string; refresh: () => Promise<void> }) {
+type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string; refresh: () => Promise<void> };
+const accounts = () => all('SELECT id, name FROM accounts WHERE COALESCE(hidden,0)=0 ORDER BY id');
+
+function sheet(html: string) {
+  const view = document.createElement('div');
+  view.className = 'overlay';
+  view.innerHTML = html + '<button class="ok">Save</button><button class="no">Cancel</button>';
+  view.querySelector<HTMLButtonElement>('.no')!.onclick = () => view.remove();
+  document.body.append(view);
+  return view;
+}
+const options = (rows: any[], chosen: number, esc: (s: unknown) => string) =>
+  rows.map((a) => `<option value="${a.id}" ${a.id === chosen ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
+
+// Edits udhaar and correction entries.
+export async function editEntry(r: any, c: Pick<Ctx, 'esc' | 'refresh'>) {
+  const incoming = r.from_acc == null;
+  const person = (await all('SELECT name FROM people WHERE id=?', [r.person_id]))[0]?.name;
+  const view = sheet(`<h2>Edit entry</h2><label>Amount<input name="amount" inputmode="decimal" value="${r.amount / 100}"></label>
+    ${person !== undefined ? `<label>Person<input name="person" value="${c.esc(person)}"></label>` : ''}
+    ${r.from_acc || r.to_acc ? `<label>Account<select name="acc">${options(await accounts(), r.from_acc ?? r.to_acc, c.esc)}</select></label>` : ''}
+    <label>Date<input name="date" type="datetime-local" value="${r.date}"></label>`);
+  const get = (n: string) => view.querySelector<HTMLInputElement>(`[name=${n}]`)?.value.trim();
+  view.querySelector<HTMLButtonElement>('.ok')!.onclick = async () => {
+    const amount = Math.round(Number(get('amount')!.replace(/,/g, '')) * 100);
+    const name = get('person');
+    if (!(amount > 0) || name === '' || !get('date')) return alert('Check the amount, name and date.');
+    const acc = get('acc') ? Number(get('acc')) : null;
+    if (name) await run('INSERT OR IGNORE INTO people(name) VALUES(?)', [name]);
+    await run(`UPDATE transactions SET amount=?, date=?, from_acc=?, to_acc=?,
+      person_id=(SELECT id FROM people WHERE name=?) WHERE id=?`,
+      [amount, get('date'), incoming ? null : acc, incoming ? acc : null, name ?? null, r.id]);
+    view.remove();
+    await c.refresh();
+  };
+}
+
+// Payments first settle the entry they were made for, then the oldest open ones.
+function open(rows: any[], loan: string, pay: string) {
+  const loans = rows.filter((r) => r.type === loan).sort((a, b) => a.date.localeCompare(b.date))
+    .map((r) => ({ ...r, left: r.amount }));
+  let spare = 0;
+  for (const p of rows.filter((r) => r.type === pay)) {
+    const target = loans.find((l) => l.id === p.settles);
+    const used = target ? Math.min(target.left, p.amount) : 0;
+    if (target) target.left -= used;
+    spare += p.amount - used;
+  }
+  for (const l of loans) { const used = Math.min(l.left, spare); l.left -= used; spare -= used; }
+  return loans;
+}
+
+export async function udhaarScreen(screen: HTMLElement, c: Ctx) {
   const list = await people();
   const rows = await all('SELECT * FROM transactions WHERE person_id IS NOT NULL AND deleted=0 ORDER BY date DESC');
+  const accs = await accounts();
   const sum = (sign: number) => list.reduce((s, p) => s + Math.max(0, sign * p.net), 0);
+  const loans = list.flatMap((p) => {
+    const mine = rows.filter((r) => r.person_id === p.id);
+    return [...open(mine, 'lend', 'receive'), ...open(mine, 'borrow', 'repay')].map((l) => ({ ...l, name: p.name }));
+  });
+  const actions = (r: any) => `<button data-edit="${r.id}">Edit</button><button data-del="${r.id}">Delete</button>`;
   screen.innerHTML = `<ul class="balances"><li>Owed to me<b>${c.rs(sum(1))}</b></li><li>I owe<b>${c.rs(sum(-1))}</b></li></ul>
     <details class="card"><summary>Add udhaar</summary>
       <label>What happened<select id="type">${Object.entries(UDHAAR).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
       <label>Person<input id="person"></label><label>Amount<input id="amount" inputmode="decimal"></label>
-      <label>Account<select id="acc"><option value="1">Bank</option><option value="2">Cash</option><option value="3">Emergency Fund</option>
-        <option value="0">Old udhaar (balances unchanged)</option></select></label>
+      <label>Account<select id="acc">${options(accs, 1, c.esc)}<option value="0">Old udhaar (balances unchanged)</option></select></label>
       <button class="primary" id="save">Save</button></details>
-    ${list.map((p) => `<details class="card"><summary><b>${c.esc(p.name)}</b>: ${p.net > 0 ? 'owes me ' + c.rs(p.net)
-      : p.net < 0 ? 'I owe ' + c.rs(-p.net) : 'Settled'}</summary>
-      ${rows.filter((r) => r.person_id === p.id).map((r) => `<small>${r.date.slice(0, 10)} ${UDHAAR[r.type]} ${c.rs(r.amount)}</small>`).join('')}
-      <label>Due date<input type="date" data-due="${p.id}" value="${p.due ?? ''}"></label></details>`).join('')}`;
+    ${loans.filter((l) => l.left > 0).map((l) => `<div class="card"><b>${c.esc(l.name)}</b>
+      ${l.type === 'lend' ? 'owes me' : ': I owe'} <b>${c.rs(l.left)}</b><small>${l.date.slice(0, 10)}, originally ${c.rs(l.amount)}</small>
+      <button class="primary" data-paid="${l.id}">${l.type === 'lend' ? 'Has paid' : 'I have paid'}</button>${actions(l)}</div>`).join('')}
+    <details class="card"><summary>Udhaar history</summary>
+      ${loans.filter((l) => !l.left).map((l) => `<small>Settled: ${c.esc(l.name)}, ${c.rs(l.amount)}, ${l.date.slice(0, 10)}</small>`).join('')}
+      ${rows.map((r) => `<small>${r.date.slice(0, 10)} ${c.esc(list.find((p) => p.id === r.person_id)?.name)}: ${UDHAAR[r.type]} ${c.rs(r.amount)}
+        ${actions(r)}</small>`).join('')}</details>
+    <details class="card"><summary>Due dates</summary>${list.filter((p) => p.net).map((p) =>
+      `<label>${c.esc(p.name)}<input type="date" data-due="${p.id}" value="${p.due ?? ''}"></label>`).join('')}</details>`;
+
   const value = (id: string) => screen.querySelector<HTMLInputElement>('#' + id)!.value.trim();
-  screen.querySelector<HTMLButtonElement>('#save')!.onclick = async () => {
-    const [type, name, acc] = [value('type'), value('person'), Number(value('acc'))];
+  const on = (sel: string, fn: (b: HTMLButtonElement) => unknown) =>
+    screen.querySelectorAll<HTMLButtonElement>(sel).forEach((b) => (b.onclick = () => void fn(b)));
+  const insert = (type: string, amount: number, acc: number, name: string, settles: number | null) => {
+    const out = type === 'lend' || type === 'repay';
+    return batch([
+      { statement: 'INSERT OR IGNORE INTO people(name) VALUES(?)', values: [name] },
+      { statement: `INSERT INTO transactions(type,amount,from_acc,to_acc,date,person_id,settles)
+          VALUES(?,?,?,?,?,(SELECT id FROM people WHERE name=?),?)`,
+        values: [type, amount, out && acc ? acc : null, !out && acc ? acc : null, c.now(), name, settles] },
+    ]);
+  };
+  on('#save', async () => {
+    const name = value('person');
     const amount = Math.round(Number(value('amount').replace(/,/g, '')) * 100);
     if (!name || !(amount > 0)) return alert('Enter a person and an amount.');
-    const out = type === 'lend' || type === 'repay';
-    await batch([
-      { statement: 'INSERT OR IGNORE INTO people(name) VALUES(?)', values: [name] },
-      { statement: `INSERT INTO transactions(type,amount,from_acc,to_acc,date,person_id)
-          VALUES(?,?,?,?,?,(SELECT id FROM people WHERE name=?))`,
-        values: [type, amount, out && acc ? acc : null, !out && acc ? acc : null, c.now(), name] },
-    ]);
+    await insert(value('type'), amount, Number(value('acc')), name, null);
     await c.refresh();
-  };
+  });
+  on('[data-paid]', (b) => {
+    const l = loans.find((x) => x.id === Number(b.dataset.paid));
+    const view = sheet(`<h2>${c.rs(l.left)}: ${c.esc(l.name)}</h2>
+      <label>${l.type === 'lend' ? 'Put the money into' : 'Paid from'}<select>${options(accs, 1, c.esc)}</select></label>`);
+    const ok = view.querySelector<HTMLButtonElement>('.ok')!;
+    ok.onclick = async () => {
+      ok.disabled = true;
+      await insert(l.type === 'lend' ? 'receive' : 'repay', l.left, Number(view.querySelector('select')!.value), l.name, l.id);
+      view.remove();
+      await c.refresh();
+    };
+  });
+  on('[data-edit]', (b) => editEntry(rows.find((r) => r.id === Number(b.dataset.edit)), c));
+  on('[data-del]', async (b) => {
+    if (!confirm('Delete this entry? Linked payments are kept.')) return;
+    await run('UPDATE transactions SET deleted=1 WHERE id=?', [b.dataset.del]);
+    await c.refresh();
+  });
   screen.querySelectorAll<HTMLInputElement>('[data-due]').forEach((i) => (i.onchange = async () => {
     const p = list.find((x) => x.id === Number(i.dataset.due));
     await run('UPDATE people SET due=? WHERE id=?', [i.value, p.id]);

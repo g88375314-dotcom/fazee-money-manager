@@ -2,6 +2,8 @@ import './style.css';
 import { all, batch, openDb, run, setting } from './db';
 import { backup, restore } from './backup';
 import { chat } from './chat';
+import { setAccounts } from './parser';
+import { editEntry } from './udhaar';
 import { backupDue, safetySettings, unlock, viewReceipt } from './safety';
 import { aiSettings, readPending, retry } from './ai';
 import { statsScreen } from './stats';
@@ -19,11 +21,12 @@ const options = (rows: any[], selected?: number) =>
 let tab = 'chat';
 let search = '';
 let filter = '';
+let limit = 100; // keeps History fast with thousands of entries
 
-const balances = () => all(`SELECT a.id, a.name, a.opening
+const balances = async () => { const found = await all(`SELECT a.id, a.name, a.opening
   + COALESCE((SELECT SUM(amount) FROM transactions WHERE to_acc=a.id AND deleted=0),0)
   - COALESCE((SELECT SUM(amount) FROM transactions WHERE from_acc=a.id AND deleted=0),0) AS balance
-  FROM accounts a ORDER BY a.id`);
+  FROM accounts a WHERE COALESCE(a.hidden,0)=0 ORDER BY a.id`); setAccounts(found); return found; };
 
 function toast(text: string, undo?: () => Promise<void>) {
   const t = $<HTMLDivElement>('toast');
@@ -67,15 +70,22 @@ async function render() {
     const list = () => {
       const shown = rows.filter((r) => (!filter || r.type === filter) &&
         `${r.category} ${r.comment} ${r.source} ${r.target} ${r.amount / 100} ${r.date}`.toLowerCase().includes(search.toLowerCase()));
-      $('list').innerHTML = shown.map((r) => `<div class="card"><b>${rs(r.amount)}</b> ${r.type} ${esc(r.category)}
+      $('list').innerHTML = shown.slice(0, limit).map((r) => `<div class="card"><b>${rs(r.amount)}</b> ${r.type} ${esc(r.category)}
         <small>${esc([r.source, r.target].filter(Boolean).join(' to '))}, ${r.date.replace('T', ' ')} ${esc(r.comment)}</small>
-        ${['correction', 'lend', 'receive', 'borrow', 'repay'].includes(r.type) ? '' : `<button data-edit="${r.id}">Edit</button>`}
+        <button data-edit="${r.id}">Edit</button>
         <button data-receipt="${r.id}">Receipt</button>
         <button data-del="${r.id}">Delete</button></div>`).join('') || '<p>No entries found.</p>';
-      $('list').querySelectorAll<HTMLButtonElement>('button').forEach((b) => (b.onclick = async () => {
+      if (shown.length > limit) {
+        const more = document.createElement('button');
+        more.textContent = `Show more (${shown.length - limit})`;
+        more.onclick = (e) => { e.stopPropagation(); limit += 100; list(); };
+        $('list').append(more);
+      }
+      $('list').querySelectorAll<HTMLButtonElement>('[data-edit],[data-del],[data-receipt]').forEach((b) => (b.onclick = async () => {
         if (b.dataset.receipt) return viewReceipt(Number(b.dataset.receipt), () => toast('Receipt saved'));
         const row = rows.find((r) => r.id === Number(b.dataset.edit ?? b.dataset.del));
-        if (b.dataset.edit) return form(row);
+        if (b.dataset.edit) return ['correction', 'lend', 'receive', 'borrow', 'repay'].includes(row.type)
+          ? editEntry(row, { esc, refresh: render }) : form(row);
         await run('UPDATE transactions SET deleted=1 WHERE id=?', [row.id]);
         await render();
         toast('Deleted ', () => run('UPDATE transactions SET deleted=0 WHERE id=?', [row.id]));
@@ -94,6 +104,9 @@ async function render() {
     const cats = await all('SELECT * FROM categories ORDER BY hidden, name');
     screen.innerHTML = `<button class="primary" id="backup">Back up</button>
       <label>Restore from file<input type="file" id="file" accept=".json,application/json"></label>
+      <h2>Accounts</h2><button id="newacc">Add account</button>
+      ${(await balances()).map((a) => `<div class="card">${esc(a.name)}: ${rs(a.balance)}<br><button data-ren="${a.id}">Rename</button>
+        ${a.id === 1 ? '<small>Main account</small>' : `<button data-drop="${a.id}">Delete</button>`}</div>`).join('')}
       <h2>Categories</h2><button id="new">Add category</button>
       ${cats.map((c) => `<div class="card">${esc(c.name)} ${c.hidden ? '(hidden)' : ''}
         <button data-name="${c.id}">Rename</button><button data-hide="${c.id}">${c.hidden ? 'Show' : 'Hide'}</button></div>`).join('')}`;
@@ -101,6 +114,26 @@ async function render() {
     $('file').onchange = async () => {
       if (await restore($('file').files![0])) { await render(); toast('Restored'); }
     };
+    const accs = await balances();
+    $('newacc').onclick = async () => {
+      const name = prompt('Account name')?.trim();
+      if (!name) return;
+      const opening = paisa(prompt('Money in it now', '0') ?? '');
+      if (!Number.isFinite(opening)) return toast('Not a number.');
+      await run('INSERT INTO accounts(name,opening) VALUES(?,?)', [name, opening]);
+      await render();
+    };
+    screen.querySelectorAll<HTMLButtonElement>('[data-ren],[data-drop]').forEach((b) => (b.onclick = async () => {
+      const a = accs.find((x) => x.id === Number(b.dataset.ren ?? b.dataset.drop));
+      if (b.dataset.ren) {
+        const name = prompt('Account name', a.name)?.trim();
+        if (name) await run('UPDATE accounts SET name=? WHERE id=?', [name, a.id]);
+      } else {
+        if (a.balance) return toast('Transfer the money out first.');
+        if (confirm(`Delete ${a.name}? Its old entries stay in History.`)) await run('UPDATE accounts SET hidden=1 WHERE id=?', [a.id]);
+      }
+      await render();
+    }));
     const ask = (old = '') => prompt('Category name', old)?.trim();
     $('new').onclick = async () => {
       const n = ask();
@@ -123,7 +156,9 @@ async function render() {
 
 async function setup() {
   const accounts = await balances();
-  $<HTMLElement>('screen').innerHTML = `<p>Enter what you have now.</p>
+  $<HTMLElement>('screen').innerHTML = `<div class="card"><b>Welcome to Fazee</b><small>1. Enter the money you have now.
+    2. Type entries in Chat, like "petrol 500 cash", and confirm.
+    3. Back up often from More.</small></div>
     ${accounts.map((a) => `<label>${esc(a.name)}<input id="a${a.id}" inputmode="decimal" value="0"></label>`).join('')}
     <label>Salary day of month<input id="day" type="number" min="1" max="31" value="1"></label>
     <button class="primary" id="done">Start</button>`;
@@ -162,6 +197,8 @@ async function form(old?: any) {
   const ids = ['type', 'amount', 'acc', 'to', 'cat', 'comment', 'date'];
   ids.forEach((k) => {
     $(k).value = d[k];
+    const select = $<HTMLSelectElement>(k);
+    if (select.selectedIndex === -1) select.selectedIndex = 0; // e.g. a deleted account
     $(k).oninput = () => {
       if (!old) localStorage.setItem('draft', JSON.stringify(Object.fromEntries(ids.map((i) => [i, $(i).value]))));
     };
@@ -197,7 +234,9 @@ async function form(old?: any) {
 document.body.insertAdjacentHTML('beforeend', '<div id="toast" hidden role="status"></div>');
 for (const [id, label] of [['chat', 'Chat'], ['udhaar', 'Udhaar'], ['budget', 'Budget'], ['stats', 'Stats'], ['more', 'More']]) {
   const b = document.createElement('button');
-  b.textContent = label;
+  const icon: Record<string, string> = { chat: 'M4 5h16v11H9l-5 4z', udhaar: 'M7 8h13l-4-4M17 16H4l4 4', budget: 'M12 3a9 9 0 1 0 9 9h-9z',
+    stats: 'M5 20v-7M12 20V4M19 20v-11', more: 'M5 12h.01M12 12h.01M19 12h.01' };
+  b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon[id]}"/></svg>${label}`;
   b.dataset.id = id;
   b.onclick = () => { tab = id; render(); };
   $<HTMLElement>('tabs').append(b);

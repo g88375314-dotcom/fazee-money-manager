@@ -44,7 +44,7 @@ export async function statsScreen(screen: HTMLElement, c: Ctx) {
   const used = months.filter((x) => x.v > 0).sort((a, b) => b.v - a.v);
   const max = Math.max(1, used[0]?.v ?? 0);
 
-  const accounts = await all('SELECT * FROM accounts ORDER BY id');
+  const accounts = await all('SELECT * FROM accounts WHERE COALESCE(hidden,0)=0 ORDER BY id');
   const last6 = [-5, -4, -3, -2, -1, 0].map((n) => shift(today.slice(0, 7), n));
   const lines = accounts.map((a) => last6.map((m) => a.opening + rows.filter((r) => r.date.slice(0, 7) <= m)
     .reduce((s, r) => s + (r.to_acc === a.id ? r.amount : 0) - (r.from_acc === a.id ? r.amount : 0), 0)));
@@ -103,9 +103,9 @@ export async function statsScreen(screen: HTMLElement, c: Ctx) {
       `<button data-month="${x.m}" aria-label="${x.m} ${c.rs(x.v)}"><i style="height:${Math.max(0, x.v / max) * 100}px"></i>${x.m.slice(5)}</button>`).join('')}</div>
     <p>${used.length ? `Highest: ${used[0].m} (${c.rs(used[0].v)}). Lowest: ${used.at(-1)!.m} (${c.rs(used.at(-1)!.v)}).` : 'No spending this year.'}</p>
     <h2>Balances, last 6 months</h2><svg viewBox="0 0 300 120" width="100%">${lines.map((l, i) =>
-      `<polyline fill="none" stroke="${COLORS[i]}" stroke-width="3" points="${l.map((v, x) =>
+      `<polyline fill="none" stroke="${COLORS[i % 8]}" stroke-width="3" points="${l.map((v, x) =>
         `${x * 58 + 5},${115 - ((v - low) / (high - low)) * 110}`).join(' ')}"/>`).join('')}</svg>
-    <p>${accounts.map((a, i) => `<span style="color:${COLORS[i]}">●</span> ${c.esc(a.name)} ${c.rs(lines[i][5])}`).join(' ')}</p>
+    <p>${accounts.map((a, i) => `<span style="color:${COLORS[i % 8]}">●</span> ${c.esc(a.name)} ${c.rs(lines[i][5])}`).join(' ')}</p>
     <h2>Udhaar</h2><p>Owed to me ${c.rs(persons.reduce((s, p) => s + Math.max(0, p.net), 0))}.
       I owe ${c.rs(persons.reduce((s, p) => s + Math.max(0, -p.net), 0))}.</p>`;
 

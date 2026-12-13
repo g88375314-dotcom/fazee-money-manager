@@ -58,7 +58,7 @@ export async function card(m: any, f: Fmt, balances: any[], now: string) {
       [`%${d.term}%`]);
     return wrap(rows.map((r) => `<small>${r.created.slice(0, 10)}: ${f.esc(r.text)}</small>`).join('') || 'Nothing found.');
   }
-  const money_ = balances.filter((a) => a.id < 3).reduce((s, a) => s + a.balance, 0);
+  const money_ = balances.filter((a) => a.id !== 3).reduce((s, a) => s + a.balance, 0);
   const b = (await status(now.slice(0, 10))).find((x) => x.active && !x.category_id);
   const fits = d.amount <= money_ && (!b || d.amount <= b.limit - b.used);
   return wrap(`${fits ? 'Yes, it fits.' : 'No, it does not fit.'} Bank + Cash: ${f.rs(money_)}. ${b

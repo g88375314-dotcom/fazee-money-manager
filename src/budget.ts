@@ -15,7 +15,7 @@ function nextSalary(s: string, day: number) {
 
 export async function status(today: string) {
   const day = Number(await setting('salary_day') ?? 1);
-  const budgets = await all(`SELECT b.*, c.name FROM budgets b LEFT JOIN categories c ON c.id=b.category_id ORDER BY b.start DESC`);
+  const budgets = await all(`SELECT b.*, c.name FROM budgets b LEFT JOIN categories c ON c.id=b.category_id ORDER BY b.category_id IS NOT NULL, b.start DESC`);
   const spends = await all(`SELECT type, amount, category_id, substr(date,1,10) d FROM transactions
     WHERE deleted=0 AND type IN('expense','fee','refund')`);
   return budgets.map((b) => {
@@ -75,7 +75,13 @@ export async function budgetScreen(screen: HTMLElement, c: Ctx) {
   const field = (id: string, label: string, type = 'text') =>
     `<label>${label}<input id="${id}" type="${type}" ${type === 'text' ? 'inputmode="decimal"' : ''}></label>`;
 
+  const accs = await all('SELECT id, name FROM accounts WHERE COALESCE(hidden,0)=0');
+  const live = budgets.filter((b) => b.active);
+  const total = live.find((b) => !b.category_id)?.limit;
+  const given = live.filter((b) => b.category_id).reduce((s, b) => s + b.limit, 0);
   screen.innerHTML = `
+    <ul class="balances"><li>Total budget<b>${total ? c.rs(total) : 'Not set'}</b></li><li>In categories<b>${c.rs(given)}</b></li>
+      ${total ? `<li>${total >= given ? 'Unassigned' : 'Over total'}<b>${c.rs(Math.abs(total - given))}</b></li>` : ''}</ul>
     ${recurring.filter((r) => r.next <= today).map((r) => `<div class="card">Due: <b>${c.esc(r.name)}</b> ${c.rs(r.amount)}
       <br><button data-pay="${r.id}">Record</button><button data-skip="${r.id}">Skip</button></div>`).join('')}
     ${budgets.map((b) => `<div class="card"><b>${c.esc(b.name ?? 'Overall')}</b>
@@ -85,7 +91,8 @@ export async function budgetScreen(screen: HTMLElement, c: Ctx) {
       <br>${b.end && b.end <= today ? `<button data-copy="${b.id}">Copy to next month</button>` : `<button data-end="${b.id}">End today</button>`}
       <button data-remove="${b.id}">Delete</button></div>`).join('') || '<p>No budgets yet.</p>'}
     <details class="card" id="new"><summary>New budget</summary>
-      <label>For<select id="cat"><option value="">Overall</option>${options}</select></label>
+      <label>For<select id="cat"><option value="">Total (all spending)</option>${options}</select></label>
+      <button id="newcat">+ New category</button>
       ${field('amount', 'Monthly amount')}${field('start', 'Start date', 'date')}${field('end', 'End date (optional)', 'date')}
       <label>Carry unused money forward<select id="roll"><option value="0">No</option><option value="1">Yes</option></select></label>
       <button class="primary" id="addBudget">Save budget</button></details>
@@ -94,7 +101,7 @@ export async function budgetScreen(screen: HTMLElement, c: Ctx) {
         <button data-stop="${r.id}">Remove</button></small>`).join('')}
       <label>Name<input id="rname"></label>${field('ramount', 'Amount')}${field('rnext', 'Next due date', 'date')}
       <label>Category<select id="rcat">${options}</select></label>
-      <label>Account<select id="racc"><option value="1">Bank</option><option value="2">Cash</option></select></label>
+      <label>Account<select id="racc">${accs.map((a) => `<option value="${a.id}">${c.esc(a.name)}</option>`).join('')}</select></label>
       <button class="primary" id="addRecurring">Save payment</button></details>
     <details class="card"><summary>Savings goals</summary>
       ${goals.map((g) => {
@@ -110,6 +117,15 @@ export async function budgetScreen(screen: HTMLElement, c: Ctx) {
     screen.querySelectorAll<HTMLButtonElement>(sel).forEach((b) => (b.onclick = async () => { await fn(b); }));
   el('start').value = today;
 
+  on('#newcat', async () => {
+    const name = prompt('Category name')?.trim();
+    if (!name) return;
+    await run('INSERT OR IGNORE INTO categories(name) VALUES(?)', [name]);
+    await c.refresh();
+    document.querySelector<HTMLDetailsElement>('#new')!.open = true;
+    const select = document.querySelector<HTMLSelectElement>('#cat')!;
+    select.value = [...select.options].find((o) => o.text === name)?.value ?? '';
+  });
   on('#addBudget', async () => {
     const [cat, start, end] = [el('cat').value || null, el('start').value, el('end').value || null];
     if (!(paisa('amount') > 0) || !start || (end && end < start)) return alert('Check the amount and dates.');

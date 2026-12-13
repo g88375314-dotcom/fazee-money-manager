@@ -13,7 +13,7 @@ export async function chat(screen: HTMLElement, c: Ctx) {
   const cats = (await all('SELECT name FROM categories WHERE hidden=0')).map((r) => r.name);
   const learned = Object.fromEntries((await all('SELECT * FROM learned')).map((r) => [r.word, r.category]));
   const messages = (await all("SELECT * FROM messages WHERE status!='dismissed' ORDER BY id DESC LIMIT 20")).reverse();
-  const saved = await all('SELECT * FROM transactions WHERE deleted=0 AND message_id IS NOT NULL');
+  const saved = await all('SELECT * FROM transactions WHERE deleted=0 AND message_id IN (SELECT id FROM messages ORDER BY id DESC LIMIT 60)');
   const persons = await people();
   const select = (cls: string, list: [string | number, string][], value: unknown) =>
     `<select class="${cls}">${list.map(([v, l]) =>
