@@ -1,40 +1,187 @@
 import './style.css';
+import { all, batch, openDb, run, setting } from './db';
+import { backup, restore } from './backup';
+import { chat } from './chat';
 
-type Tab = { id: string; label: string; html: string };
+const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
+const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+const rs = (p: number) => 'Rs ' + (p / 100).toLocaleString('en-PK');
+const paisa = (s: string) => Math.round(Number(s.replace(/,/g, '').trim() || NaN) * 100);
+const now = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+const options = (rows: any[], selected?: number) =>
+  rows.map((r) => `<option value="${r.id}" ${r.id === selected ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
 
-const soon = (text: string, stage: number) =>
-  `<div class="empty"><p>${text}</p><small>Arrives in Stage ${stage}</small></div>`;
+let tab = 'chat';
+let search = '';
+let filter = '';
 
-const tabs: Tab[] = [
-  { id: 'chat', label: 'Chat', html: `
-    <ul class="balances">
-      <li>Bank<b>Rs 0</b></li><li>Cash<b>Rs 0</b></li><li>Emergency<b>Rs 0</b></li>
-    </ul>
-    <p class="bubble">Soon you can type “Paid 500 cash for petrol” here.</p>
-    <div class="composer">
-      <input placeholder="Typing opens in Stage 3" disabled>
-      <button disabled>Send</button>
-    </div>` },
-  { id: 'udhaar', label: 'Udhaar', html: soon('Who owes you, and whom you owe.', 4) },
-  { id: 'budget', label: 'Budget', html: soon('Plan spending with start and end dates.', 5) },
-  { id: 'stats', label: 'Stats', html: soon('Charts and suggestions about your spending.', 6) },
-  { id: 'more', label: 'More', html: soon('Settings, backup and Excel export.', 2) },
-];
+const balances = () => all(`SELECT a.id, a.name, a.opening
+  + COALESCE((SELECT SUM(amount) FROM transactions WHERE to_acc=a.id AND deleted=0),0)
+  - COALESCE((SELECT SUM(amount) FROM transactions WHERE from_acc=a.id AND deleted=0),0) AS balance
+  FROM accounts a ORDER BY a.id`);
 
-const $ = (id: string) => document.getElementById(id)!;
-
-function show(tab: Tab) {
-  $('title').textContent = tab.id === 'chat' ? 'Fazee Money Manager' : tab.label;
-  $('screen').innerHTML = tab.html;
-  $('tabs').querySelectorAll('button').forEach((b) =>
-    b.setAttribute('aria-current', b.dataset.id === tab.id ? 'page' : 'false'));
+function toast(text: string, undo?: () => Promise<void>) {
+  const t = $<HTMLDivElement>('toast');
+  t.textContent = text;
+  if (undo) {
+    const b = document.createElement('button');
+    b.textContent = 'Undo';
+    b.onclick = async () => { await undo(); t.hidden = true; await render(); };
+    t.append(b);
+  }
+  t.hidden = false;
+  clearTimeout(Number(t.dataset.timer));
+  t.dataset.timer = String(setTimeout(() => (t.hidden = true), 5000));
 }
 
-for (const tab of tabs) {
-  const button = document.createElement('button');
-  button.textContent = tab.label;
-  button.dataset.id = tab.id;
-  button.onclick = () => show(tab);
-  $('tabs').append(button);
+async function render() {
+  const screen = $<HTMLElement>('screen');
+  $<HTMLElement>('title').textContent = { chat: 'Fazee Money Manager', history: 'History', more: 'More' }[tab] ?? tab;
+  document.querySelectorAll<HTMLButtonElement>('nav button').forEach((b) =>
+    b.setAttribute('aria-current', String(b.dataset.id === tab ? 'page' : false)));
+  if (!(await setting('setup'))) return setup();
+  if (tab === 'chat') {
+    await chat(screen, { esc, rs, now, balances, add: () => form(), refresh: render });
+    const h = document.createElement('button');
+    h.textContent = 'View history';
+    h.onclick = () => { tab = 'history'; render(); };
+    screen.querySelector('.balances')!.after(h);
+    screen.scrollTop = screen.scrollHeight;
+  } else if (tab === 'history') {
+    const rows = await all(`SELECT t.*, c.name category, f.name source, d.name target FROM transactions t
+      LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN accounts f ON f.id=t.from_acc
+      LEFT JOIN accounts d ON d.id=t.to_acc WHERE t.deleted=0 ORDER BY t.date DESC, t.id DESC`);
+    screen.innerHTML = `<input id="q" placeholder="Search" value="${esc(search)}">
+      <select id="f">${['', 'expense', 'income', 'transfer', 'refund', 'fee', 'correction']
+        .map((v) => `<option value="${v}" ${v === filter ? 'selected' : ''}>${v || 'All types'}</option>`).join('')}</select>
+      <div id="list"></div>`;
+    const list = () => {
+      const shown = rows.filter((r) => (!filter || r.type === filter) &&
+        `${r.category} ${r.comment} ${r.source} ${r.target} ${r.amount / 100} ${r.date}`.toLowerCase().includes(search.toLowerCase()));
+      $('list').innerHTML = shown.map((r) => `<div class="card"><b>${rs(r.amount)}</b> ${r.type} ${esc(r.category)}
+        <small>${esc([r.source, r.target].filter(Boolean).join(' to '))}, ${r.date.replace('T', ' ')} ${esc(r.comment)}</small>
+        ${r.type === 'correction' ? '' : `<button data-edit="${r.id}">Edit</button>`}
+        <button data-del="${r.id}">Delete</button></div>`).join('') || '<p>No entries found.</p>';
+      $('list').querySelectorAll<HTMLButtonElement>('button').forEach((b) => (b.onclick = async () => {
+        const row = rows.find((r) => r.id === Number(b.dataset.edit ?? b.dataset.del));
+        if (b.dataset.edit) return form(row);
+        await run('UPDATE transactions SET deleted=1 WHERE id=?', [row.id]);
+        await render();
+        toast('Deleted ', () => run('UPDATE transactions SET deleted=0 WHERE id=?', [row.id]));
+      }));
+    };
+    $('q').oninput = () => { search = $('q').value; list(); };
+    $('f').onchange = () => { filter = $('f').value; list(); };
+    list();
+  } else if (tab === 'more') {
+    const cats = await all('SELECT * FROM categories ORDER BY hidden, name');
+    screen.innerHTML = `<button class="primary" id="backup">Back up</button>
+      <label>Restore from file<input type="file" id="file" accept=".json,application/json"></label>
+      <h2>Categories</h2><button id="new">Add category</button>
+      ${cats.map((c) => `<div class="card">${esc(c.name)} ${c.hidden ? '(hidden)' : ''}
+        <button data-name="${c.id}">Rename</button><button data-hide="${c.id}">${c.hidden ? 'Show' : 'Hide'}</button></div>`).join('')}`;
+    $('backup').onclick = () => backup().catch((e) => toast('Backup not shared: ' + e.message));
+    $('file').onchange = async () => {
+      if (await restore($('file').files![0])) { await render(); toast('Restored'); }
+    };
+    const ask = (old = '') => prompt('Category name', old)?.trim();
+    $('new').onclick = async () => {
+      const n = ask();
+      if (n) { await run('INSERT INTO categories(name) VALUES(?)', [n]); await render(); }
+    };
+    screen.querySelectorAll<HTMLButtonElement>('[data-name],[data-hide]').forEach((b) => (b.onclick = async () => {
+      if (b.dataset.hide) await run('UPDATE categories SET hidden=1-hidden WHERE id=?', [b.dataset.hide]);
+      else {
+        const n = ask(cats.find((c) => c.id === Number(b.dataset.name)).name);
+        if (n) await run('UPDATE categories SET name=? WHERE id=?', [n, b.dataset.name]);
+      }
+      await render();
+    }));
+  } else {
+    screen.innerHTML = '<p class="empty">Arrives in a later stage.</p>';
+  }
 }
-show(tabs[0]);
+
+async function setup() {
+  const accounts = await balances();
+  $<HTMLElement>('screen').innerHTML = `<p>Enter what you have now.</p>
+    ${accounts.map((a) => `<label>${esc(a.name)}<input id="a${a.id}" inputmode="decimal" value="0"></label>`).join('')}
+    <label>Salary day of month<input id="day" type="number" min="1" max="31" value="1"></label>
+    <button class="primary" id="done">Start</button>`;
+  $('done').onclick = async () => {
+    const values = accounts.map((a) => paisa($(`a${a.id}`).value));
+    const day = Number($('day').value);
+    if (values.some((v) => !Number.isFinite(v) || v < 0) || !(day >= 1 && day <= 31)) return toast('Check the numbers.');
+    await batch([
+      ...accounts.map((a, i) => ({ statement: 'UPDATE accounts SET opening=? WHERE id=?', values: [values[i], a.id] })),
+      { statement: "INSERT OR REPLACE INTO settings VALUES('salary_day',?)", values: [String(day)] },
+      { statement: "INSERT OR REPLACE INTO settings VALUES('setup','1')", values: [] },
+    ]);
+    await render();
+  };
+}
+
+async function form(old?: any) {
+  const accounts = await balances();
+  const cats = await all('SELECT * FROM categories WHERE hidden=0 OR id=? ORDER BY name', [old?.category_id ?? 0]);
+  const draft = old ? null : JSON.parse(localStorage.getItem('draft') ?? 'null');
+  const d = draft ?? {
+    type: old?.type ?? 'expense', amount: old ? String(old.amount / 100) : '',
+    acc: String(old?.from_acc ?? old?.to_acc ?? 1), to: String(old?.to_acc ?? 2),
+    cat: String(old?.category_id ?? cats[0]?.id ?? ''), comment: old?.comment ?? '', date: old?.date ?? now(),
+  };
+  $<HTMLElement>('screen').innerHTML = `
+    <label>Type<select id="type">${['expense', 'income', 'transfer', 'refund', 'fee', 'correction']
+      .filter((t) => !old || t !== 'correction').map((t) => `<option>${t}</option>`).join('')}</select></label>
+    <label>Amount (for correction: the real balance)<input id="amount" inputmode="decimal"></label>
+    <label>Account (for transfer: from)<select id="acc">${options(accounts)}</select></label>
+    <label>Transfer to<select id="to">${options(accounts)}</select></label>
+    <label>Category<select id="cat">${options(cats)}</select></label>
+    <label>Comment<input id="comment"></label>
+    <label>Date and time<input id="date" type="datetime-local"></label>
+    <button class="primary" id="save">Save</button><button id="cancel">Cancel</button>`;
+  const ids = ['type', 'amount', 'acc', 'to', 'cat', 'comment', 'date'];
+  ids.forEach((k) => {
+    $(k).value = d[k];
+    $(k).oninput = () => {
+      if (!old) localStorage.setItem('draft', JSON.stringify(Object.fromEntries(ids.map((i) => [i, $(i).value]))));
+    };
+  });
+  $('cancel').onclick = () => { localStorage.removeItem('draft'); render(); };
+  $('save').onclick = async () => {
+    const type = $('type').value;
+    const acc = Number($('acc').value);
+    let amount = paisa($('amount').value);
+    let from: number | null = ['expense', 'fee', 'transfer'].includes(type) ? acc : null;
+    let to: number | null = ['income', 'refund'].includes(type) ? acc : type === 'transfer' ? Number($('to').value) : null;
+    if (!Number.isFinite(amount) || amount < 0 || !$('date').value) return toast('Enter an amount and date.');
+    if (type === 'correction') {
+      const diff = amount - accounts.find((a) => a.id === acc).balance;
+      amount = Math.abs(diff);
+      if (diff > 0) to = acc; else from = acc;
+    }
+    if (!amount) return toast(type === 'correction' ? 'Balance already matches.' : 'Amount must be above zero.');
+    if (from === to) return toast('Choose two different accounts.');
+    const category = ['transfer', 'correction'].includes(type) ? null : Number($('cat').value) || null;
+    const values = [type, amount, from, to, category, $('comment').value.trim(), $('date').value];
+    ($('save') as HTMLInputElement).disabled = true;
+    await run(old
+      ? 'UPDATE transactions SET type=?,amount=?,from_acc=?,to_acc=?,category_id=?,comment=?,date=? WHERE id=?'
+      : 'INSERT INTO transactions(type,amount,from_acc,to_acc,category_id,comment,date) VALUES(?,?,?,?,?,?,?)',
+      old ? [...values, old.id] : values);
+    localStorage.removeItem('draft');
+    await render();
+    toast('Saved');
+  };
+}
+
+document.body.insertAdjacentHTML('beforeend', '<div id="toast" hidden role="status"></div>');
+for (const [id, label] of [['chat', 'Chat'], ['udhaar', 'Udhaar'], ['budget', 'Budget'], ['stats', 'Stats'], ['more', 'More']]) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.dataset.id = id;
+  b.onclick = () => { tab = id; render(); };
+  $<HTMLElement>('tabs').append(b);
+}
+window.addEventListener('unhandledrejection', (e) => toast('Not saved: ' + (e.reason?.message ?? e.reason)));
+openDb().then(render).catch((e) => ($<HTMLElement>('screen').textContent = 'Database could not open: ' + e.message));

@@ -18,3 +18,20 @@ input{flex:1;min-width:0;padding:12px 16px;border-radius:24px;border:1px solid v
 nav{display:flex;background:var(--card);padding-bottom:env(safe-area-inset-bottom,0px)}
 nav button{flex:1;min-height:56px;border:0;border-top:3px solid transparent;background:none;color:var(--muted);font:inherit;font-size:.85rem}
 nav button[aria-current=page]{color:var(--main);border-top-color:var(--main);font-weight:700}
+label{display:flex;flex-direction:column;gap:4px;font-size:.85rem;color:var(--muted)}
+select,label input{width:100%;padding:12px;border-radius:12px;border:1px solid var(--muted);background:var(--card);color:var(--ink);font:inherit}
+main>*{flex-shrink:0}
+main>input{flex:none}
+main button,#toast button{min-height:44px;padding:0 16px;border:1px solid var(--main);border-radius:22px;background:none;color:var(--main);font:inherit}
+main button.primary{background:var(--main);color:var(--on)}
+.card{background:var(--card);border-radius:12px;padding:12px;margin-bottom:8px}
+.card small{display:block;color:var(--muted)}
+.card button{margin:6px 6px 0 0}
+#toast{position:fixed;left:16px;right:16px;bottom:80px;background:var(--ink);color:var(--bg);padding:12px 16px;border-radius:12px;display:flex;justify-content:space-between;align-items:center}
+#toast[hidden]{display:none}
+#toast button{color:var(--gold);border-color:var(--gold)}
+.bubble.mine{align-self:flex-end;background:var(--main);color:var(--on);border-radius:16px 16px 4px 16px}
+fieldset{border:0;display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+main .chips button[aria-pressed=true]{background:var(--main);color:var(--on)}
+.composer{position:sticky;bottom:-16px;background:var(--bg);padding:8px 0}

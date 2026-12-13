@@ -1,0 +1,42 @@
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
+import { all, batch, setting } from './db';
+
+const tables: Record<string, string[]> = {
+  accounts: ['id', 'name', 'opening'],
+  categories: ['id', 'name', 'hidden'],
+  transactions: ['id', 'type', 'amount', 'from_acc', 'to_acc', 'category_id', 'comment', 'date', 'deleted', 'message_id'],
+  messages: ['id', 'text', 'created', 'status'],
+  learned: ['word', 'category'],
+  settings: ['key', 'value'],
+};
+
+export async function backup() {
+  const data: Record<string, unknown> = { app: 'fazee', version: 1 };
+  for (const t of Object.keys(tables)) data[t] = await all(`SELECT * FROM ${t}`);
+  const { uri } = await Filesystem.writeFile({
+    path: `fazee-backup-${new Date().toISOString().slice(0, 10)}.json`,
+    data: JSON.stringify(data), directory: Directory.Cache, encoding: Encoding.UTF8,
+  });
+  await Share.share({ title: 'Fazee backup', files: [uri] });
+}
+
+export async function restore(file: File): Promise<boolean> {
+  const data = JSON.parse(await file.text());
+  if (data.app !== 'fazee' || data.version !== 1 || !['accounts', 'categories', 'transactions', 'settings'].every((t) => Array.isArray(data[t])))
+    throw new Error('This is not a Fazee backup file.');
+  if (!confirm('Replace ALL current data with this backup?')) return false;
+  const set: { statement: string; values: unknown[] }[] = [];
+  for (const [t, cols] of Object.entries(tables)) {
+    set.push({ statement: `DELETE FROM ${t}`, values: [] });
+    for (const row of data[t] ?? []) // older backups lack new tables
+      set.push({
+        statement: `INSERT INTO ${t}(${cols}) VALUES(${cols.map(() => '?')})`,
+        values: cols.map((c) => row[c] ?? null),
+      });
+  }
+  // keep the current schema number, even when restoring an older backup
+  set.push({ statement: "INSERT OR REPLACE INTO settings VALUES('schema',?)", values: [await setting('schema')] });
+  await batch(set); // one transaction: all or nothing
+  return true;
+}

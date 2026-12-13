@@ -64,3 +64,27 @@ Balances are calculated from transactions, so they cannot drift.
 - Installs and opens in airplane mode.
 - All five tabs work in light and dark mode.
 - A second build (Actions > Run workflow) installs over the first.
+
+## Stage 2: update and test
+Copy these files over your project folder, then:
+
+    git add .
+    git commit -m "Stage 2"
+    git push
+
+Install the new APK over the old one. The database works only on the phone, not in `npm run dev`.
+To back up, tap More > Back up and choose Google Drive or another safe place.
+
+Checks (start with zero balances):
+1. Income 50,000 to Bank; transfer 10,000 to Cash; transfer 5,000 to Emergency Fund; expense 2,000 from Cash.
+   Result: Bank 35,000, Cash 8,000, Fund 5,000, spent 2,000.
+2. Close and reopen: nothing is lost.
+3. Back up, delete an entry, restore: it returns.
+
+## Stage 3: update and test
+Back up first (More > Back up), then copy the files, commit, push and install over the old app.
+
+1. "Paid 1,200 cash for bike repair, changed brake pads": Cash, expense, Repairs (new), comment filled.
+2. "petrol 500 and lunch 300": two entries from Bank.
+3. "10000 ATM se nikale": transfer Bank to Cash, not an expense.
+4. "hello there": stays Pending.
