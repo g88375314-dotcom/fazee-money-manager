@@ -2,6 +2,9 @@ import './style.css';
 import { all, batch, openDb, run, setting } from './db';
 import { backup, restore } from './backup';
 import { chat } from './chat';
+import { statsScreen } from './stats';
+import { budgetScreen, summary } from './budget';
+import { udhaarScreen } from './udhaar';
 
 const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -46,13 +49,15 @@ async function render() {
     h.textContent = 'View history';
     h.onclick = () => { tab = 'history'; render(); };
     screen.querySelector('.balances')!.after(h);
+    const line = await summary({ esc, rs, now, refresh: render });
+    if (line) h.insertAdjacentHTML('beforebegin', `<div class="card">${line}</div>`);
     screen.scrollTop = screen.scrollHeight;
   } else if (tab === 'history') {
     const rows = await all(`SELECT t.*, c.name category, f.name source, d.name target FROM transactions t
       LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN accounts f ON f.id=t.from_acc
       LEFT JOIN accounts d ON d.id=t.to_acc WHERE t.deleted=0 ORDER BY t.date DESC, t.id DESC`);
     screen.innerHTML = `<input id="q" placeholder="Search" value="${esc(search)}">
-      <select id="f">${['', 'expense', 'income', 'transfer', 'refund', 'fee', 'correction']
+      <select id="f">${['', 'expense', 'income', 'transfer', 'refund', 'fee', 'correction', 'lend', 'receive', 'borrow', 'repay']
         .map((v) => `<option value="${v}" ${v === filter ? 'selected' : ''}>${v || 'All types'}</option>`).join('')}</select>
       <div id="list"></div>`;
     const list = () => {
@@ -60,7 +65,7 @@ async function render() {
         `${r.category} ${r.comment} ${r.source} ${r.target} ${r.amount / 100} ${r.date}`.toLowerCase().includes(search.toLowerCase()));
       $('list').innerHTML = shown.map((r) => `<div class="card"><b>${rs(r.amount)}</b> ${r.type} ${esc(r.category)}
         <small>${esc([r.source, r.target].filter(Boolean).join(' to '))}, ${r.date.replace('T', ' ')} ${esc(r.comment)}</small>
-        ${r.type === 'correction' ? '' : `<button data-edit="${r.id}">Edit</button>`}
+        ${['correction', 'lend', 'receive', 'borrow', 'repay'].includes(r.type) ? '' : `<button data-edit="${r.id}">Edit</button>`}
         <button data-del="${r.id}">Delete</button></div>`).join('') || '<p>No entries found.</p>';
       $('list').querySelectorAll<HTMLButtonElement>('button').forEach((b) => (b.onclick = async () => {
         const row = rows.find((r) => r.id === Number(b.dataset.edit ?? b.dataset.del));
@@ -73,6 +78,12 @@ async function render() {
     $('q').oninput = () => { search = $('q').value; list(); };
     $('f').onchange = () => { filter = $('f').value; list(); };
     list();
+  } else if (tab === 'udhaar') {
+    await udhaarScreen(screen, { esc, rs, now, refresh: render });
+  } else if (tab === 'budget') {
+    await budgetScreen(screen, { esc, rs, now, refresh: render });
+  } else if (tab === 'stats') {
+    await statsScreen(screen, { esc, rs, now, refresh: render });
   } else if (tab === 'more') {
     const cats = await all('SELECT * FROM categories ORDER BY hidden, name');
     screen.innerHTML = `<button class="primary" id="backup">Back up</button>

@@ -88,3 +88,26 @@ Back up first (More > Back up), then copy the files, commit, push and install ov
 2. "petrol 500 and lunch 300": two entries from Bank.
 3. "10000 ATM se nikale": transfer Bank to Cash, not an expense.
 4. "hello there": stays Pending.
+
+## Stage 4: update and test
+Back up first, then copy the files, commit, push and install over the old app.
+
+1. "Gave 2,000 to Ahmed": Bank falls 2,000, Ahmed owes 2,000, expenses unchanged.
+2. "Ahmed returned 500": Ahmed owes 1,500.
+3. "Borrowed 5,000 from Ali": Bank rises, you owe Ali.
+4. "Lunch 900, Ali will pay me 300": expense 600, Ali's debt changes by 300.
+
+## Stage 5: update and test
+Back up first, then copy the files, commit, push and install over the old app.
+
+1. A budget with only a start date saves and resets on your salary day.
+2. "End today", then "Copy to next month" fills a new budget starting on your next salary day.
+3. A transfer or udhaar entry does not change any budget.
+4. Spend past 80%: a warning appears on the chat screen.
+
+## Stage 6: update and test
+Run `git pull`, back up, copy the files, commit, push and install over the old app.
+
+1. Add up one month in History by hand; it matches Stats.
+2. Choose an empty month: it says there is no spending.
+3. Each suggestion shows its numbers and can be dismissed.

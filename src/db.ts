@@ -15,6 +15,13 @@ INSERT INTO categories(name) VALUES('Food'),('Transport'),('Bills'),('Shopping')
 CREATE TABLE messages(id INTEGER PRIMARY KEY, text TEXT NOT NULL, created TEXT NOT NULL, status TEXT NOT NULL);
 CREATE TABLE learned(word TEXT PRIMARY KEY, category TEXT NOT NULL);
 ALTER TABLE transactions ADD COLUMN message_id INTEGER;
+`, `
+CREATE TABLE people(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, due TEXT);
+ALTER TABLE transactions ADD COLUMN person_id INTEGER;
+`, `
+CREATE TABLE budgets(id INTEGER PRIMARY KEY, category_id INTEGER, amount INTEGER NOT NULL, start TEXT NOT NULL, end TEXT, rollover INTEGER NOT NULL);
+CREATE TABLE recurring(id INTEGER PRIMARY KEY, name TEXT NOT NULL, amount INTEGER NOT NULL, category_id INTEGER, acc INTEGER, next TEXT NOT NULL, day INTEGER NOT NULL);
+CREATE TABLE goals(id INTEGER PRIMARY KEY, name TEXT NOT NULL, target INTEGER NOT NULL, saved INTEGER NOT NULL);
 `];
 
 export async function openDb() {

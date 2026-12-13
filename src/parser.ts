@@ -1,4 +1,4 @@
-export type Item = { type: string; amount: number; acc: number; to: number; category: string; comment: string; date: string };
+export type Item = { type: string; amount: number; acc: number; to: number; category: string; comment: string; date: string; person?: string };
 export type Result = { items: Item[]; why?: string };
 
 const CATS: [string, RegExp][] = [
@@ -13,7 +13,7 @@ const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
 const DAYS = 'sunday monday tuesday wednesday thursday friday saturday'.split(' ');
 const pad = (n: number) => String(n).padStart(2, '0');
 
-function takeDate(text: string, created: string): [string, string] {
+export function takeDate(text: string, created: string): [string, string] {
   const d = new Date(created);
   let m: RegExpMatchArray | null;
   const month = /\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i;
@@ -31,7 +31,7 @@ function takeDate(text: string, created: string): [string, string] {
 
 export function parse(message: string, created: string, learned: Record<string, string>, names: string[]): Result {
   if (/\b(udhaa?r|qarz|loan|lent|lend|borrow\w*|returned|gave\b.*\bto)\b/i.test(message))
-    return { items: [], why: 'Udhaar entries arrive in Stage 4.' };
+    return { items: [], why: 'I could not tell who gave whom. Add it in the Udhaar tab.' };
   const [text, date] = takeDate(message, created);
   const parts: string[] = [];
   for (const p of text.split(/\s*(?:;|\n|\band\b|\baur\b|,\s)\s*/i).filter(Boolean)) {

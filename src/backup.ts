@@ -5,7 +5,11 @@ import { all, batch, setting } from './db';
 const tables: Record<string, string[]> = {
   accounts: ['id', 'name', 'opening'],
   categories: ['id', 'name', 'hidden'],
-  transactions: ['id', 'type', 'amount', 'from_acc', 'to_acc', 'category_id', 'comment', 'date', 'deleted', 'message_id'],
+  transactions: ['id', 'type', 'amount', 'from_acc', 'to_acc', 'category_id', 'comment', 'date', 'deleted', 'message_id', 'person_id'],
+  people: ['id', 'name', 'due'],
+  budgets: ['id', 'category_id', 'amount', 'start', 'end', 'rollover'],
+  recurring: ['id', 'name', 'amount', 'category_id', 'acc', 'next', 'day'],
+  goals: ['id', 'name', 'target', 'saved'],
   messages: ['id', 'text', 'created', 'status'],
   learned: ['word', 'category'],
   settings: ['key', 'value'],
