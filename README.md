@@ -1,0 +1,66 @@
+# Fazee Money Manager: Stage 1
+
+## PC setup (Windows)
+Open PowerShell and run these one at a time:
+
+    winget install Git.Git
+    winget install OpenJS.NodeJS.LTS
+    winget install EclipseAdoptium.Temurin.21.JDK
+
+Close PowerShell and open it again. Check with `git --version`, `node --version` (22 or newer) and `keytool -help`. If keytool is not found, run it from the JDK's bin folder in C:\Program Files\Eclipse Adoptium.
+Also get VS Code and a free GitHub account. Android Studio is NOT needed: GitHub builds the APK.
+
+## Preview on the PC
+    npm install
+    npm run dev
+
+## Create the signing key (once)
+Run this OUTSIDE the project folder and choose a strong password:
+
+    keytool -genkeypair -v -keystore fazee.jks -alias fazee -keyalg RSA -keysize 2048 -validity 10000
+    [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\fazee.jks")) | Set-Content fazee.b64
+
+Keep fazee.jks and the password in two safe places. Never upload the .jks to the repo.
+
+## Build on GitHub
+1. Create a PRIVATE repository named fazee-money-manager (empty, no README).
+2. In it: Settings > Secrets and variables > Actions. Add KEYSTORE_BASE64 (contents of fazee.b64) and KEYSTORE_PASSWORD.
+3. In the project folder:
+
+       git init -b main
+       git add .
+       git commit -m "Stage 1"
+       git remote add origin https://github.com/YOUR_USERNAME/fazee-money-manager.git
+       git push -u origin main
+
+   GitHub asks for a personal access token instead of your password. Give it repo and workflow access.
+4. Open the Actions tab, wait for the green tick, and download the fazee-money-manager artifact.
+5. Unzip it, send the APK to your phone, and allow "Install unknown apps".
+
+## Optional: Android Studio
+Needs version 2025.2.1 or newer. Run `npm run build`, then `npx cap add android`, then `npx cap open android`, then Build > Generate Signed App Bundle / APK, using the same key. A local build has version 1, so it will not install over a newer GitHub build unless you raise versionCode in android/app/build.gradle.
+
+## Folders
+- src/ : app screens and styles (later: db/, money/, chat/, ai/)
+- .github/workflows/ : builds and signs the APK
+- android/ : generated, not committed
+
+## Planned database (created in Stage 2)
+| Table | Holds | Stage |
+|---|---|---|
+| accounts | Bank, Cash, Emergency Fund, opening balance | 2 |
+| categories | name, hidden | 2 |
+| transactions | type, paisa, from/to account, category, comment, date, message, person | 2 |
+| settings | salary date, preferences | 2 |
+| messages | original chat text, status | 3 |
+| learned_words | corrections and shortcuts | 3, 8 |
+| people | udhaar persons, due dates | 4 |
+| budgets, recurring, goals | limits, repeats, targets | 5 |
+| receipts | photo file for a transaction | 9 |
+
+Balances are calculated from transactions, so they cannot drift.
+
+## Stage 1 checks
+- Installs and opens in airplane mode.
+- All five tabs work in light and dark mode.
+- A second build (Actions > Run workflow) installs over the first.
