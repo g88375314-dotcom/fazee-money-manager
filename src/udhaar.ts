@@ -1,22 +1,20 @@
+import { uiSay, uiConfirm } from './ui';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { all, batch, run } from './db';
+import { spentLabel } from './ui';
+import { readUdhaar } from './lend';
 import { Item, takeDate } from './parser';
 
 export const UDHAAR: Record<string, string> = { lend: 'I gave', receive: 'They returned', borrow: 'I borrowed', repay: 'I repaid' };
 const A = '(\\d[\\d,]*k?)';
 const N = '([\\p{L}]+)';
-const RULES: [string, string, boolean][] = [ // type, pattern, is the name first?
-  ['repay', `returned ${A} to ${N}`, false], ['repay', `repaid ${N} ${A}`, true], ['repay', `${N} ko ${A} wapas`, true],
-  ['receive', `${N} returned ${A}`, true], ['receive', `${N} ne ${A} wapas`, true],
-  ['borrow', `borrowed ${A} from ${N}`, false], ['borrow', `${N} se ${A} (?:udhaa?r|qarz)`, true],
-  ['lend', `(?:gave|lent) ${A} to ${N}`, false], ['lend', `(?:gave|lent) ${N} ${A}`, true],
-  ['lend', `${N} ko ${A} (?:udhaa?r )?diy`, true],
-];
 const paisa = (s: string) => Math.round(parseFloat(s.replace(/,/g, '')) * (/k$/i.test(s) ? 1000 : 1) * 100);
 
-export function parseUdhaar(message: string, created: string): Item[] | null {
+export async function parseUdhaar(message: string, created: string): Promise<Item[] | null> {
   const [text, date] = takeDate(message, created);
-  const acc = /\b(cash|naqd)\b/i.test(text) ? 2 : /\bemergency\b/i.test(text) ? 3 : 1;
+  const custom = await all('SELECT id, name FROM accounts WHERE id>3 AND COALESCE(hidden,0)=0');
+  const own = custom.find((a) => text.toLowerCase().includes(a.name.toLowerCase()));
+  const acc: number = own?.id ?? (/\b(cash|naqd)\b/i.test(text) ? 2 : /\bemergency\b/i.test(text) ? 3 : 1);
   const clean = text.replace(/\b(rs|cash|bank|naqd)\b\.?/gi, '').replace(/\s+/g, ' ').trim();
   const item = (type: string, amount: number, person: string, comment = ''): Item =>
     ({ type, amount, person, acc, to: 2, category: '', comment, date });
@@ -28,11 +26,8 @@ export function parseUdhaar(message: string, created: string): Item[] | null {
     if (share >= total) return null;
     return [{ ...item('expense', total - share, '', split[1]), person: undefined }, item('lend', share, split[3])];
   }
-  for (const [type, pattern, nameFirst] of RULES) {
-    const m = clean.match(new RegExp(pattern, 'iu'));
-    if (m) return [item(type, paisa(nameFirst ? m[2] : m[1]), nameFirst ? m[1] : m[2])];
-  }
-  return null;
+  const found = readUdhaar(text, custom.map((a) => a.name));
+  return found ? [item(found.type, found.amount, found.person)] : null;
 }
 
 // "2000 Ahmed": direction unknown, so the preview asks.
@@ -49,7 +44,7 @@ async function remind(id: number, name: string, due: string) {
   await LocalNotifications.cancel({ notifications: [{ id }] });
   const at = new Date(due + 'T09:00');
   if (!due || at < new Date()) return;
-  if ((await LocalNotifications.requestPermissions()).display !== 'granted') return alert('Allow notifications to get reminders.');
+  if ((await LocalNotifications.requestPermissions()).display !== 'granted') return uiSay('Allow notifications to get reminders.');
   await LocalNotifications.schedule({ notifications: [{ id, title: 'Udhaar reminder', body: `Due today: ${name}`, schedule: { at } }] });
 }
 
@@ -79,7 +74,7 @@ export async function editEntry(r: any, c: Pick<Ctx, 'esc' | 'refresh'>) {
   view.querySelector<HTMLButtonElement>('.ok')!.onclick = async () => {
     const amount = Math.round(Number(get('amount')!.replace(/,/g, '')) * 100);
     const name = get('person');
-    if (!(amount > 0) || name === '' || !get('date')) return alert('Check the amount, name and date.');
+    if (!(amount > 0) || name === '' || !get('date')) return uiSay('Check the amount, name and date.');
     const acc = get('acc') ? Number(get('acc')) : null;
     if (name) await run('INSERT OR IGNORE INTO people(name) VALUES(?)', [name]);
     await run(`UPDATE transactions SET amount=?, date=?, from_acc=?, to_acc=?,
@@ -119,7 +114,7 @@ export async function udhaarScreen(screen: HTMLElement, c: Ctx) {
     <details class="card"><summary>Add udhaar</summary>
       <label>What happened<select id="type">${Object.entries(UDHAAR).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
       <label>Person<input id="person"></label><label>Amount<input id="amount" inputmode="decimal"></label>
-      <label>Account<select id="acc">${options(accs, 1, c.esc)}<option value="0">Old udhaar (balances unchanged)</option></select></label>
+      <label><span id="accLabel">Given from</span><select id="acc">${options(accs, 1, c.esc)}<option value="0">Old udhaar (balances unchanged)</option></select></label>
       <button class="primary" id="save">Save</button></details>
     ${loans.filter((l) => l.left > 0).map((l) => `<div class="card"><b>${c.esc(l.name)}</b>
       ${l.type === 'lend' ? 'owes me' : ': I owe'} <b>${c.rs(l.left)}</b><small>${l.date.slice(0, 10)}, originally ${c.rs(l.amount)}</small>
@@ -143,10 +138,12 @@ export async function udhaarScreen(screen: HTMLElement, c: Ctx) {
         values: [type, amount, out && acc ? acc : null, !out && acc ? acc : null, c.now(), name, settles] },
     ]);
   };
+  const kind = screen.querySelector<HTMLSelectElement>('#type')!;
+  kind.onchange = () => (screen.querySelector('#accLabel')!.textContent = spentLabel[kind.value]);
   on('#save', async () => {
     const name = value('person');
     const amount = Math.round(Number(value('amount').replace(/,/g, '')) * 100);
-    if (!name || !(amount > 0)) return alert('Enter a person and an amount.');
+    if (!name || !(amount > 0)) return uiSay('Enter a person and an amount.');
     await insert(value('type'), amount, Number(value('acc')), name, null);
     await c.refresh();
   });
@@ -164,7 +161,7 @@ export async function udhaarScreen(screen: HTMLElement, c: Ctx) {
   });
   on('[data-edit]', (b) => editEntry(rows.find((r) => r.id === Number(b.dataset.edit)), c));
   on('[data-del]', async (b) => {
-    if (!confirm('Delete this entry? Linked payments are kept.')) return;
+    if (!await uiConfirm('Delete this entry? Linked payments are kept.')) return;
     await run('UPDATE transactions SET deleted=1 WHERE id=?', [b.dataset.del]);
     await c.refresh();
   });

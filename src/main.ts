@@ -2,6 +2,8 @@ import './style.css';
 import { all, batch, openDb, run, setting } from './db';
 import { backup, restore } from './backup';
 import { chat } from './chat';
+import { uiConfirm, uiPrompt, spentLabel } from './ui';
+import { backButton, dictionary, editBalance, notesScreen } from './extras';
 import { setAccounts } from './parser';
 import { editEntry } from './udhaar';
 import { backupDue, safetySettings, unlock, viewReceipt } from './safety';
@@ -42,9 +44,21 @@ function toast(text: string, undo?: () => Promise<void>) {
   t.dataset.timer = String(setTimeout(() => (t.hidden = true), 5000));
 }
 
+let drawn = '';
 async function render() {
+  // Keep opened sections open when the same screen redraws.
+  const headings = () => [...document.querySelectorAll('#screen summary')];
+  const wasOpen = drawn === tab ? headings().filter((h) => h.parentElement!.hasAttribute('open')).map((h) => h.textContent) : [];
+  drawn = tab;
+  await draw();
+  for (const h of headings()) if (wasOpen.includes(h.textContent)) h.parentElement!.setAttribute('open', '');
+}
+const spentName = (t: string) => ({ lend: 'Lent', receive: 'Got back', borrow: 'Borrowed', repay: 'Repaid' })[t] ?? t[0].toUpperCase() + t.slice(1);
+
+async function draw() {
   const screen = $<HTMLElement>('screen');
-  $<HTMLElement>('title').textContent = { chat: 'Fazee Money Manager', history: 'History', more: 'More' }[tab] ?? tab;
+  $<HTMLElement>('title').innerHTML = tab === 'chat' ? '<b>Fazee</b><span>Money Manager</span>'
+    : `<b>${tab[0].toUpperCase() + tab.slice(1)}</b>`;
   document.querySelectorAll<HTMLButtonElement>('nav button').forEach((b) =>
     b.setAttribute('aria-current', String(b.dataset.id === tab ? 'page' : false)));
   if (!(await setting('setup'))) return setup();
@@ -60,25 +74,32 @@ async function render() {
     screen.scrollTop = screen.scrollHeight;
     readPending(now().slice(0, 10)).then((changed) => { if (changed && tab === 'chat') render(); });
   } else if (tab === 'history') {
-    const rows = await all(`SELECT t.*, c.name category, f.name source, d.name target FROM transactions t
-      LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN accounts f ON f.id=t.from_acc
+    const rows = await all(`SELECT t.*, c.name category, f.name source, d.name target, p.name person FROM transactions t
+      LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN accounts f ON f.id=t.from_acc LEFT JOIN people p ON p.id=t.person_id
       LEFT JOIN accounts d ON d.id=t.to_acc WHERE t.deleted=0 ORDER BY t.date DESC, t.id DESC`);
-    screen.innerHTML = `<input id="q" placeholder="Search" value="${esc(search)}">
-      <select id="f">${['', 'expense', 'income', 'transfer', 'refund', 'fee', 'correction', 'lend', 'receive', 'borrow', 'repay']
-        .map((v) => `<option value="${v}" ${v === filter ? 'selected' : ''}>${v || 'All types'}</option>`).join('')}</select>
-      <div id="list"></div>`;
+    screen.innerHTML = `<button id="back">‹ Back to Chat</button>
+      <input id="q" type="search" placeholder="Search name, note or amount" aria-label="Search entries" value="${esc(search)}">
+      <select id="f" aria-label="Filter by type">${['', 'expense', 'income', 'transfer', 'refund', 'fee', 'correction', 'lend', 'receive', 'borrow', 'repay']
+        .map((v) => `<option value="${v}" ${v === filter ? 'selected' : ''}>${v ? spentName(v) : 'All types'}</option>`).join('')}</select>
+      <div id="list" aria-live="polite"></div>`;
+    $('back').onclick = () => { tab = 'chat'; render(); };
     const list = () => {
       const shown = rows.filter((r) => (!filter || r.type === filter) &&
-        `${r.category} ${r.comment} ${r.source} ${r.target} ${r.amount / 100} ${r.date}`.toLowerCase().includes(search.toLowerCase()));
-      $('list').innerHTML = shown.slice(0, limit).map((r) => `<div class="card"><b>${rs(r.amount)}</b> ${r.type} ${esc(r.category)}
-        <small>${esc([r.source, r.target].filter(Boolean).join(' to '))}, ${r.date.replace('T', ' ')} ${esc(r.comment)}</small>
-        <button data-edit="${r.id}">Edit</button>
-        <button data-receipt="${r.id}">Receipt</button>
-        <button data-del="${r.id}">Delete</button></div>`).join('') || '<p>No entries found.</p>';
+        `${r.category} ${r.person} ${r.comment} ${r.source} ${r.target} ${r.amount / 100} ${r.date}`.toLowerCase().includes(search.toLowerCase()));
+      let day = '';
+      $('list').innerHTML = shown.slice(0, limit).map((r) => {
+        const head = r.date.slice(0, 10) === day ? '' : `<h2>${new Date((day = r.date.slice(0, 10)) + 'T12:00')
+          .toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</h2>`;
+        return `${head}<details class="card"><summary><b>${rs(r.amount)}</b> ${spentName(r.type)}
+          <small>${esc(r.person ?? r.category ?? '')} ${esc([r.source, r.target].filter(Boolean).join(' → '))}</small></summary>
+          <small>${r.date.slice(11)} ${esc(r.comment)}</small>
+          <button data-edit="${r.id}">Edit</button><button data-receipt="${r.id}">Receipt</button>
+          <button data-del="${r.id}">Delete</button></details>`;
+      }).join('') || '<p class="empty">No entries found. Try another search, or add one from Chat.</p>';
       if (shown.length > limit) {
         const more = document.createElement('button');
         more.textContent = `Show more (${shown.length - limit})`;
-        more.onclick = (e) => { e.stopPropagation(); limit += 100; list(); };
+        more.onclick = () => { limit += 100; list(); };
         $('list').append(more);
       }
       $('list').querySelectorAll<HTMLButtonElement>('[data-edit],[data-del],[data-receipt]').forEach((b) => (b.onclick = async () => {
@@ -100,25 +121,34 @@ async function render() {
     await budgetScreen(screen, { esc, rs, now, refresh: render });
   } else if (tab === 'stats') {
     await statsScreen(screen, { esc, rs, now, refresh: render });
+  } else if (tab === 'notes') {
+    await notesScreen(screen, { esc, rs, now, balances, refresh: render });
   } else if (tab === 'more') {
     const cats = await all('SELECT * FROM categories ORDER BY hidden, name');
-    screen.innerHTML = `<button class="primary" id="backup">Back up</button>
-      <label>Restore from file<input type="file" id="file" accept=".json,application/json"></label>
-      <h2>Accounts</h2><button id="newacc">Add account</button>
-      ${(await balances()).map((a) => `<div class="card">${esc(a.name)}: ${rs(a.balance)}<br><button data-ren="${a.id}">Rename</button>
+    screen.innerHTML = `<div class="card"><h2>Backup</h2><button class="primary" id="backup">Back up now</button>
+      <label>Restore from file<input type="file" id="file" accept=".json,application/json"></label></div>
+      <details class="card"><summary>Accounts</summary><button id="newacc">Add account</button>
+      ${(await balances()).map((a) => `<div class="card">${esc(a.name)}: ${rs(a.balance)}<br><button data-amount="${a.id}">Edit amount</button><button data-ren="${a.id}">Rename</button>
         ${a.id === 1 ? '<small>Main account</small>' : `<button data-drop="${a.id}">Delete</button>`}</div>`).join('')}
-      <h2>Categories</h2><button id="new">Add category</button>
+      </details>
+      <details class="card"><summary>Categories</summary><button id="new">Add expense category</button><button id="newin">Add income source</button>
       ${cats.map((c) => `<div class="card">${esc(c.name)} ${c.hidden ? '(hidden)' : ''}
-        <button data-name="${c.id}">Rename</button><button data-hide="${c.id}">${c.hidden ? 'Show' : 'Hide'}</button></div>`).join('')}`;
+        <button data-name="${c.id}">Rename</button><button data-hide="${c.id}">${c.hidden ? 'Show' : 'Hide'}</button></div>`).join('')}</details>`;
     $('backup').onclick = () => backup().catch((e) => toast('Backup not shared: ' + e.message));
     $('file').onchange = async () => {
       if (await restore($('file').files![0])) { await render(); toast('Restored'); }
     };
+    $('newin').onclick = async () => {
+      const n = (await uiPrompt('Income source name'))?.trim();
+      if (n) { await run("INSERT INTO categories(name,kind) VALUES(?,'income')", [n]); await render(); }
+    };
     const accs = await balances();
+    screen.querySelectorAll<HTMLButtonElement>('[data-amount]').forEach((b) =>
+      (b.onclick = () => editBalance(Number(b.dataset.amount), { esc, rs, now, balances, refresh: render })));
     $('newacc').onclick = async () => {
-      const name = prompt('Account name')?.trim();
+      const name = (await uiPrompt('Account name'))?.trim();
       if (!name) return;
-      const opening = paisa(prompt('Money in it now', '0') ?? '');
+      const opening = paisa((await uiPrompt('Money in it now', '0')) ?? '');
       if (!Number.isFinite(opening)) return toast('Not a number.');
       await run('INSERT INTO accounts(name,opening) VALUES(?,?)', [name, opening]);
       await render();
@@ -126,29 +156,30 @@ async function render() {
     screen.querySelectorAll<HTMLButtonElement>('[data-ren],[data-drop]').forEach((b) => (b.onclick = async () => {
       const a = accs.find((x) => x.id === Number(b.dataset.ren ?? b.dataset.drop));
       if (b.dataset.ren) {
-        const name = prompt('Account name', a.name)?.trim();
+        const name = (await uiPrompt('Account name', a.name))?.trim();
         if (name) await run('UPDATE accounts SET name=? WHERE id=?', [name, a.id]);
       } else {
         if (a.balance) return toast('Transfer the money out first.');
-        if (confirm(`Delete ${a.name}? Its old entries stay in History.`)) await run('UPDATE accounts SET hidden=1 WHERE id=?', [a.id]);
+        if (await uiConfirm(`Delete ${a.name}? Its old entries stay in History.`)) await run('UPDATE accounts SET hidden=1 WHERE id=?', [a.id]);
       }
       await render();
     }));
-    const ask = (old = '') => prompt('Category name', old)?.trim();
+    const ask = async (old = '') => (await uiPrompt('Category name', old))?.trim();
     $('new').onclick = async () => {
-      const n = ask();
+      const n = await ask();
       if (n) { await run('INSERT INTO categories(name) VALUES(?)', [n]); await render(); }
     };
     screen.querySelectorAll<HTMLButtonElement>('[data-name],[data-hide]').forEach((b) => (b.onclick = async () => {
       if (b.dataset.hide) await run('UPDATE categories SET hidden=1-hidden WHERE id=?', [b.dataset.hide]);
       else {
-        const n = ask(cats.find((c) => c.id === Number(b.dataset.name)).name);
+        const n = await ask(cats.find((c) => c.id === Number(b.dataset.name)).name);
         if (n) await run('UPDATE categories SET name=? WHERE id=?', [n, b.dataset.name]);
       }
       await render();
     }));
     await aiSettings(screen, toast);
     await safetySettings(screen, toast, render);
+    await dictionary(screen, { esc, rs, now, balances, refresh: render });
   } else {
     screen.innerHTML = '<p class="empty">Arrives in a later stage.</p>';
   }
@@ -175,6 +206,8 @@ async function setup() {
   };
 }
 
+const KINDS: Record<string, string> = { expense: 'Expense', income: 'Income', transfer: 'Transfer', refund: 'Refund', fee: 'Fee', correction: 'Correction' };
+
 async function form(old?: any) {
   const accounts = await balances();
   const cats = await all('SELECT * FROM categories WHERE hidden=0 OR id=? ORDER BY name', [old?.category_id ?? 0]);
@@ -182,60 +215,85 @@ async function form(old?: any) {
   const d = draft ?? {
     type: old?.type ?? 'expense', amount: old ? String(old.amount / 100) : '',
     acc: String(old?.from_acc ?? old?.to_acc ?? 1), to: String(old?.to_acc ?? 2),
-    cat: String(old?.category_id ?? cats[0]?.id ?? ''), comment: old?.comment ?? '', date: old?.date ?? now(),
+    cat: String(old?.category_id ?? ''), comment: old?.comment ?? '', date: old?.date ?? now(),
   };
+  let type: string = d.type;
+  $<HTMLElement>('title').innerHTML = `<b>${old ? 'Edit entry' : 'New entry'}</b>`;
   $<HTMLElement>('screen').innerHTML = `
-    <label>Type<select id="type">${['expense', 'income', 'transfer', 'refund', 'fee', 'correction']
-      .filter((t) => !old || t !== 'correction').map((t) => `<option>${t}</option>`).join('')}</select></label>
-    <label>Amount (for correction: the real balance)<input id="amount" inputmode="decimal"></label>
-    <label>Account (for transfer: from)<select id="acc">${options(accounts)}</select></label>
-    <label>Transfer to<select id="to">${options(accounts)}</select></label>
-    <label>Category<select id="cat">${options(cats)}</select></label>
-    <label>Comment<input id="comment"></label>
+    <div class="chips" role="group" aria-label="Entry type">${Object.entries(KINDS).filter(([k]) => !old || k !== 'correction')
+      .map(([k, v]) => `<button data-kind="${k}">${v}</button>`).join('')}</div>
+    <label><span id="amountLabel">Amount</span><input id="amount" inputmode="decimal" placeholder="Rs 0" aria-describedby="error"></label>
+    <label><span id="fromLabel">Spent from</span><select id="acc">${options(accounts)}</select></label>
+    <label id="toRow">To<select id="to">${options(accounts)}</select></label>
+    <label id="catRow"><span id="catLabel">Category</span><select id="cat"></select></label>
+    <label>Note (optional)<input id="comment"></label>
     <label>Date and time<input id="date" type="datetime-local"></label>
+    <small id="error" class="error" role="alert"></small>
     <button class="primary" id="save">Save</button><button id="cancel">Cancel</button>`;
-  const ids = ['type', 'amount', 'acc', 'to', 'cat', 'comment', 'date'];
-  ids.forEach((k) => {
-    $(k).value = d[k];
-    const select = $<HTMLSelectElement>(k);
-    if (select.selectedIndex === -1) select.selectedIndex = 0; // e.g. a deleted account
-    $(k).oninput = () => {
-      if (!old) localStorage.setItem('draft', JSON.stringify(Object.fromEntries(ids.map((i) => [i, $(i).value]))));
-    };
-  });
-  $('cancel').onclick = () => { localStorage.removeItem('draft'); render(); };
+  const ids = ['amount', 'acc', 'to', 'cat', 'comment', 'date'];
+  const keep = () => {
+    if (!old) localStorage.setItem('draft', JSON.stringify({ type, ...Object.fromEntries(ids.map((i) => [i, $(i).value])) }));
+  };
+  // Each type shows only its own fields and categories.
+  const fit = (chosen: string) => {
+    $<HTMLElement>('amountLabel').textContent = type === 'correction' ? 'Correct balance now' : 'Amount';
+    $<HTMLElement>('fromLabel').textContent = spentLabel[type];
+    $<HTMLElement>('toRow').hidden = type !== 'transfer';
+    $<HTMLElement>('catRow').hidden = !['expense', 'income', 'refund'].includes(type);
+    $<HTMLElement>('catLabel').textContent = type === 'income' ? 'Source' : 'Category';
+    $('cat').innerHTML = options(cats.filter((c) => c.kind === 'both' || (c.kind === 'income') === (type === 'income')
+      || c.id === old?.category_id), Number(chosen));
+    document.querySelectorAll<HTMLElement>('[data-kind]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.kind === type)));
+  };
+  ids.filter((k) => k !== 'cat').forEach((k) => ($(k).value = d[k]));
+  for (const k of ['acc', 'to']) if (($(k) as unknown as HTMLSelectElement).selectedIndex < 0) ($(k) as unknown as HTMLSelectElement).selectedIndex = 0;
+  fit(d.cat);
+  ids.forEach((k) => ($(k).oninput = keep));
+  document.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((b) => (b.onclick = () => {
+    type = b.dataset.kind!;
+    fit($('cat').value);
+    keep();
+  }));
+  const fail = (message: string, field = 'amount') => {
+    $<HTMLElement>('error').textContent = message;
+    $(field).setAttribute('aria-invalid', 'true');
+    $(field).focus();
+  };
+  const leave = () => { localStorage.removeItem('draft'); render(); };
+  $('cancel').onclick = leave;
   $('save').onclick = async () => {
-    const type = $('type').value;
+    ids.forEach((k) => $(k).removeAttribute('aria-invalid'));
     const acc = Number($('acc').value);
     let amount = paisa($('amount').value);
     let from: number | null = ['expense', 'fee', 'transfer'].includes(type) ? acc : null;
     let to: number | null = ['income', 'refund'].includes(type) ? acc : type === 'transfer' ? Number($('to').value) : null;
-    if (!Number.isFinite(amount) || amount < 0 || !$('date').value) return toast('Enter an amount and date.');
+    if (!Number.isFinite(amount) || amount < 0) return fail('Enter the amount in numbers.');
+    if (!$('date').value) return fail('Choose a date.', 'date');
     if (type === 'correction') {
       const diff = amount - accounts.find((a) => a.id === acc).balance;
       amount = Math.abs(diff);
       if (diff > 0) to = acc; else from = acc;
     }
-    if (!amount) return toast(type === 'correction' ? 'Balance already matches.' : 'Amount must be above zero.');
-    if (from === to) return toast('Choose two different accounts.');
-    const category = ['transfer', 'correction'].includes(type) ? null : Number($('cat').value) || null;
+    if (!amount) return fail(type === 'correction' ? 'The balance already matches.' : 'The amount must be above zero.');
+    if (from === to) return fail('Choose two different accounts.', 'to');
+    const category = ['expense', 'income', 'refund'].includes(type) ? Number($('cat').value) || null : null;
     const values = [type, amount, from, to, category, $('comment').value.trim(), $('date').value];
-    ($('save') as HTMLInputElement).disabled = true;
+    ($('save') as unknown as HTMLButtonElement).disabled = true;
     await run(old
       ? 'UPDATE transactions SET type=?,amount=?,from_acc=?,to_acc=?,category_id=?,comment=?,date=? WHERE id=?'
       : 'INSERT INTO transactions(type,amount,from_acc,to_acc,category_id,comment,date) VALUES(?,?,?,?,?,?,?)',
       old ? [...values, old.id] : values);
-    localStorage.removeItem('draft');
-    await render();
+    leave();
     toast('Saved');
   };
 }
 
 document.body.insertAdjacentHTML('beforeend', '<div id="toast" hidden role="status"></div>');
-for (const [id, label] of [['chat', 'Chat'], ['udhaar', 'Udhaar'], ['budget', 'Budget'], ['stats', 'Stats'], ['more', 'More']]) {
+for (const [id, label] of [['chat', 'Chat'], ['udhaar', 'Udhaar'], ['budget', 'Budget'], ['stats', 'Stats'], ['notes', 'Notes'], ['more', 'More']]) {
   const b = document.createElement('button');
   const icon: Record<string, string> = { chat: 'M4 5h16v11H9l-5 4z', udhaar: 'M7 8h13l-4-4M17 16H4l4 4', budget: 'M12 3a9 9 0 1 0 9 9h-9z',
-    stats: 'M5 20v-7M12 20V4M19 20v-11', more: 'M5 12h.01M12 12h.01M19 12h.01' };
+    stats: 'M5 20v-7M12 20V4M19 20v-11', more: 'M5 12h.01M12 12h.01M19 12h.01',
+    notes: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h3' };
   b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon[id]}"/></svg>${label}`;
   b.dataset.id = id;
   b.onclick = () => { tab = id; render(); };
@@ -248,4 +306,5 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now();
   else if (Date.now() - hiddenAt > 30000) unlock();
 });
+backButton(() => tab === 'chat', () => { tab = 'chat'; render(); }, toast);
 unlock().then(openDb).then(render).catch((e) => ($<HTMLElement>('screen').textContent = 'Database could not open: ' + e.message));

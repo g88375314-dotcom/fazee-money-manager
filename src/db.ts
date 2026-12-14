@@ -31,6 +31,14 @@ CREATE TABLE receipts(tx INTEGER PRIMARY KEY, data TEXT NOT NULL);
 `, `
 ALTER TABLE accounts ADD COLUMN hidden INTEGER;
 ALTER TABLE transactions ADD COLUMN settles INTEGER;
+`, `
+CREATE TABLE notes(id INTEGER PRIMARY KEY, text TEXT NOT NULL, updated TEXT NOT NULL);
+CREATE TABLE dictionary(word TEXT PRIMARY KEY, meaning TEXT NOT NULL);
+`, `
+ALTER TABLE categories ADD COLUMN kind TEXT;
+UPDATE categories SET kind='income' WHERE name='Salary';
+UPDATE categories SET kind='both' WHERE name='Other';
+INSERT OR IGNORE INTO categories(name,kind) VALUES('Gift','income'),('Business','income');
 `];
 
 export async function openDb() {

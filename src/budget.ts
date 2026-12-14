@@ -1,3 +1,4 @@
+import { uiSay, uiConfirm, uiPrompt } from './ui';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { all, batch, run, setting } from './db';
 
@@ -118,7 +119,7 @@ export async function budgetScreen(screen: HTMLElement, c: Ctx) {
   el('start').value = today;
 
   on('#newcat', async () => {
-    const name = prompt('Category name')?.trim();
+    const name = (await uiPrompt('Category name'))?.trim();
     if (!name) return;
     await run('INSERT OR IGNORE INTO categories(name) VALUES(?)', [name]);
     await c.refresh();
@@ -128,15 +129,15 @@ export async function budgetScreen(screen: HTMLElement, c: Ctx) {
   });
   on('#addBudget', async () => {
     const [cat, start, end] = [el('cat').value || null, el('start').value, el('end').value || null];
-    if (!(paisa('amount') > 0) || !start || (end && end < start)) return alert('Check the amount and dates.');
+    if (!(paisa('amount') > 0) || !start || (end && end < start)) return uiSay('Check the amount and dates.');
     if (budgets.some((b) => b.category_id === (cat && Number(cat)) && (!b.end || b.end >= start) && (!end || end >= b.start)))
-      return alert('A budget for this already covers those dates. End it first.');
+      return uiSay('A budget for this already covers those dates. End it first.');
     await run('INSERT INTO budgets(category_id,amount,start,end,rollover) VALUES(?,?,?,?,?)',
       [cat, paisa('amount'), start, end, Number(el('roll').value)]);
     await c.refresh();
   });
   on('[data-end]', async (b) => {
-    if (!confirm('End this budget today?')) return;
+    if (!await uiConfirm('End this budget today?')) return;
     await run('UPDATE budgets SET end=? WHERE id=?', [today, b.dataset.end]);
     await c.refresh();
   });
@@ -150,13 +151,13 @@ export async function budgetScreen(screen: HTMLElement, c: Ctx) {
     el('amount').scrollIntoView();
   });
   on('[data-remove]', async (b) => {
-    if (!confirm('Delete this budget? Your entries stay.')) return;
+    if (!await uiConfirm('Delete this budget? Your entries stay.')) return;
     await run('DELETE FROM budgets WHERE id=?', [b.dataset.remove]);
     await c.refresh();
   });
   on('#addRecurring', async () => {
     const [name, next] = [el('rname').value.trim(), el('rnext').value];
-    if (!name || !next || !(paisa('ramount') > 0)) return alert('Enter name, amount and date.');
+    if (!name || !next || !(paisa('ramount') > 0)) return uiSay('Enter name, amount and date.');
     await run('INSERT INTO recurring(name,amount,category_id,acc,next,day) VALUES(?,?,?,?,?,?)',
       [name, paisa('ramount'), el('rcat').value, el('racc').value, next, date(next).getDate()]);
     const [r] = await all('SELECT * FROM recurring ORDER BY id DESC LIMIT 1');
@@ -181,7 +182,7 @@ export async function budgetScreen(screen: HTMLElement, c: Ctx) {
   });
   on('#addGoal', async () => {
     const name = el('gname').value.trim();
-    if (!name || !(paisa('gtarget') > 0)) return alert('Enter a name and target.');
+    if (!name || !(paisa('gtarget') > 0)) return uiSay('Enter a name and target.');
     await batch([
       { statement: 'DELETE FROM goals WHERE name=?', values: [name] },
       { statement: 'INSERT INTO goals(name,target,saved) VALUES(?,?,?)', values: [name, paisa('gtarget'), paisa('gsaved') || 0] },

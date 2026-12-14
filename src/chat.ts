@@ -1,5 +1,9 @@
+import { uiSay } from './ui';
 import { all, batch, run } from './db';
 import { parse } from './parser';
+import { translate } from './words';
+import { spentLabel } from './ui';
+import { accountSheet } from './extras';
 import { apply, card, detect, revert } from './powers';
 import { aiError, isQuestion, localQuery } from './ai';
 import { UDHAAR, parseUdhaar, people, unclear } from './udhaar';
@@ -10,7 +14,12 @@ const TYPES = ['expense', 'income', 'transfer', 'refund', 'fee'];
 
 export async function chat(screen: HTMLElement, c: Ctx) {
   const accounts = await c.balances();
-  const cats = (await all('SELECT name FROM categories WHERE hidden=0')).map((r) => r.name);
+  const kinds = await all('SELECT name, kind FROM categories WHERE hidden=0');
+  const cats: string[] = kinds.map((r) => r.name);
+  const fits = (name: string, type: string) => {
+    const kind = kinds.find((k) => k.name === name)?.kind;
+    return kind === 'both' || (kind === 'income') === (type === 'income');
+  };
   const learned = Object.fromEntries((await all('SELECT * FROM learned')).map((r) => [r.word, r.category]));
   const messages = (await all("SELECT * FROM messages WHERE status!='dismissed' ORDER BY id DESC LIMIT 20")).reverse();
   const saved = await all('SELECT * FROM transactions WHERE deleted=0 AND message_id IN (SELECT id FROM messages ORDER BY id DESC LIMIT 60)');
@@ -32,6 +41,9 @@ export async function chat(screen: HTMLElement, c: Ctx) {
   // Same amount and type saved in the last 10 minutes.
   const twice = (m: any, items: any[]) => items.some((i) => saved.some((t) => t.amount === i.amount && t.type === i.type
     && Math.abs(Date.parse(m.created) - Date.parse(t.date)) <= 600000));
+  const words = await all('SELECT * FROM dictionary');
+  const readings = new Map<number, any>();
+  for (const m of messages) readings.set(m.id, await parseUdhaar(translate(m.text, words), m.created));
   const reply = (m: any) => {
     if (commands[m.id]) return commands[m.id];
     if (m.status === 'question') {
@@ -52,8 +64,8 @@ export async function chat(screen: HTMLElement, c: Ctx) {
         ${accounts.filter((a) => ids.has(a.id)).map((a) => `${a.name}: ${c.rs(a.balance)} left.`).join(' ')}
         <br><button data-undo="${m.id}">Undo</button></div>`;
     }
-    const u = parseUdhaar(m.text, m.created);
-    let r = u ? { items: u, why: '' } : parse(m.text, m.created, learned, cats);
+    const u = readings.get(m.id);
+    let r = u ? { items: u, why: '' } : parse(translate(m.text, words), m.created, learned, cats);
     const asked = r.items.length === 1 && !r.items[0].type && !r.items[0].category ? unclear(m.text, m.created) : null;
     if (asked) r = { items: asked, why: '' };
     if (m.ai && !u && (!r.items.length || r.items.some((i) => !i.type))) r = { items: JSON.parse(m.ai), why: '' };
@@ -64,23 +76,23 @@ export async function chat(screen: HTMLElement, c: Ctx) {
       const exact = like.find((x) => x.name.toLowerCase() === i.person?.toLowerCase());
       const person = exact?.name ?? (like.length > 1 ? '' : i.person);
       const udhaar = i.person !== undefined;
-      const names = [...new Set([...cats, i.category || 'Other'])];
-      return `<fieldset data-date="${i.date}" data-guess="${c.esc(i.category || 'Other')}">
+      const names = [...new Set([...cats.filter((n) => fits(n, i.type)), i.category || 'Other'])];
+      return `<fieldset data-type="${i.type}" data-date="${i.date}" data-guess="${c.esc(i.category || 'Other')}">
         <b>${c.rs(i.amount)}</b> <small>${i.date.replace('T', ' ')}</small>
         ${i.type ? '' : '<small>What was this?</small>'}
         <div class="chips">${(udhaar ? Object.keys(UDHAAR) : TYPES).map((t) =>
           `<button data-type="${t}" aria-pressed="${t === i.type}">${UDHAAR[t] ?? t}</button>`).join('')}</div>
         <label>Amount<input class="amount" inputmode="decimal" value="${i.amount / 100}"></label>
-        <label>Account${select('acc', accList, i.acc)}</label>
+        <label><span class="from">${spentLabel[i.type] ?? 'Account'}</span>${select('acc', accList, i.acc)}</label>
         ${udhaar ? `<label>Person ${like.length > 1 && !exact ? '(which one: ' + c.esc(like.map((x) => x.name).join(', ')) + '?)' : ''}
           <input class="person" value="${c.esc(person)}"></label>` : ''}
-        <label ${udhaar ? 'hidden' : ''}>To (transfers only)${select('dest', accList, i.to)}</label>
-        <label ${udhaar ? 'hidden' : ''}>Category${select('cat', names.map((n) => [n, cats.includes(n) ? n : n + ' (new)']), i.category || 'Other')}</label>
+        <label ${udhaar ? 'hidden' : ''}>To${select('dest', accList, i.to)}</label>
+        <label class="catrow" ${udhaar ? 'hidden' : ''}>Category${select('cat', names.map((n) => [n, cats.includes(n) ? n : n + ' (new)']), i.category || 'Other')}</label>
         <label>Comment<input class="note" value="${c.esc(i.comment)}"></label></fieldset>`;
     }).join('')}<button class="primary" data-ok="${m.id}">Confirm</button> <button data-drop="${m.id}">Dismiss</button></div>`;
   };
 
-  screen.innerHTML = `${pending ? `<small>${pending} pending</small>` : ''}${aiError ? `<small>${c.esc(aiError)}</small>` : ''}<ul class="balances">${accounts.map((a) => `<li>${c.esc(a.name)}<b>${c.rs(a.balance)}</b></li>`).join('')}</ul>
+  screen.innerHTML = `${pending ? `<small>${pending} pending</small>` : ''}${aiError ? `<small>${c.esc(aiError)}</small>` : ''}<ul class="balances">${accounts.map((a) => `<li data-acc="${a.id}" role="button" tabindex="0">${c.esc(a.name)}<b>${c.rs(a.balance)}</b></li>`).join('')}</ul>
     ${messages.map((m) => `<p class="bubble mine">${c.esc(m.text)}</p>${reply(m)}`).join('')
       || '<p class="bubble">Try: “Paid 500 cash for petrol”.</p>'}
     <button id="allok">Confirm all AI entries</button>
@@ -88,12 +100,13 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     <div class="chips">${chips.map((x) => `<button data-chip="${c.esc(x)}">${c.esc(x)}</button>`).join('')}</div>
     <datalist id="past">${chips.map((x) => `<option value="${c.esc(x)}">`).join('')}</datalist>
     <div class="composer"><button id="add" aria-label="Manual entry">+</button>
-    <input id="text" list="past" placeholder="Type an entry"><button id="send">Send</button></div>`;
+    <input id="text" list="past" placeholder="e.g. petrol 500 cash" aria-label="Type an entry"><button id="send">Send</button></div>`;
   screen.scrollTop = screen.scrollHeight;
   const $ = (id: string) => screen.querySelector<HTMLInputElement>('#' + id)!;
   const on = (sel: string, fn: (b: HTMLButtonElement) => unknown) =>
     screen.querySelectorAll<HTMLButtonElement>(sel).forEach((b) => (b.onclick = () => void fn(b)));
   $('add').onclick = c.add;
+  screen.querySelectorAll<HTMLElement>('[data-acc]').forEach((li) => (li.onclick = () => accountSheet(Number(li.dataset.acc), c)));
   const fromAi = messages.filter((m) => m.status === 'pending' && m.ai)
     .map((m) => screen.querySelector<HTMLButtonElement>(`[data-ok="${m.id}"]`)).filter(Boolean);
   $('allok').hidden = fromAi.length < 2;
@@ -121,8 +134,18 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     await c.refresh();
   });
   $('text').onkeydown = (e) => { if (e.key === 'Enter') send(); };
-  on('[data-type]', (b) => b.parentElement!.querySelectorAll('button')
-    .forEach((x) => x.setAttribute('aria-pressed', String(x === b))));
+  on('.chips [data-type]', (b) => {
+    const set = b.closest('fieldset')!;
+    const type = b.dataset.type!;
+    set.dataset.type = type;
+    set.querySelector('.from')!.textContent = spentLabel[type];
+    const list = set.querySelector<HTMLSelectElement>('.cat')!;
+    const chosen = list.value;
+    list.replaceChildren(...[...cats.filter((n) => fits(n, type)), 'Other'].filter((n, i, a) => a.indexOf(n) === i)
+      .map((n) => new Option(n, n, false, n === chosen)));
+  });
+  screen.querySelectorAll<HTMLButtonElement>('.chips [data-type]').forEach((b) => b.addEventListener('click', () => b.parentElement!.querySelectorAll('button')
+    .forEach((x) => x.setAttribute('aria-pressed', String(x === b)))));
   on('[data-drop]', async (b) => {
     await run("UPDATE messages SET status='dismissed' WHERE id=?", [b.dataset.drop]);
     await c.refresh();
@@ -142,10 +165,10 @@ export async function chat(screen: HTMLElement, c: Ctx) {
       const amount = Math.round(Number(v('amount').replace(/,/g, '')) * 100);
       const from = ['expense', 'fee', 'transfer', 'lend', 'repay'].includes(type!) ? Number(v('acc')) : null;
       const to = type === 'transfer' ? Number(v('dest')) : ['income', 'refund', 'receive', 'borrow'].includes(type!) ? Number(v('acc')) : null;
-      if (!type || !(amount > 0) || from === to) return alert('Choose a type, an amount and two different accounts for transfers.');
-      const category = ['expense', 'income', 'refund', 'fee'].includes(type) ? v('cat') : null;
+      if (!type || !(amount > 0) || from === to) return uiSay('Choose a type, an amount and two different accounts for transfers.');
+      const category = ['expense', 'income', 'refund'].includes(type) ? v('cat') : null;
       const person = f.querySelector<HTMLInputElement>('.person')?.value.trim() ?? null;
-      if (person === '') return alert('Who is this? Enter the name.');
+      if (person === '') return uiSay('Who is this? Enter the name.');
       if (person) set.push({ statement: 'INSERT OR IGNORE INTO people(name) VALUES(?)', values: [person] });
       if (category) {
         set.push({ statement: 'INSERT OR IGNORE INTO categories(name) VALUES(?)', values: [category] });

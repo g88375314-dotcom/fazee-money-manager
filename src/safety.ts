@@ -1,3 +1,4 @@
+import { uiSay, uiConfirm } from './ui';
 import * as XLSX from 'xlsx';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -33,7 +34,7 @@ export async function viewReceipt(tx: number, changed: () => void) {
   const [close, remove] = view.querySelectorAll('button');
   close.onclick = () => view.remove();
   remove.onclick = async () => {
-    if (!confirm('Remove this receipt?')) return;
+    if (!await uiConfirm('Remove this receipt?')) return;
     await run('DELETE FROM receipts WHERE tx=?', [tx]);
     view.remove();
   };
@@ -99,7 +100,7 @@ export async function unlock() {
       if (entered === lock.pin) return done();
       if (entered === lock.recovery) {
         await SecureStorage.remove('lock');
-        alert('Lock removed. Your data is safe. Set a new PIN in More.');
+        uiSay('Lock removed. Your data is safe. Set a new PIN in More.');
         return done();
       }
       input.value = '';
@@ -136,8 +137,8 @@ export async function safetySettings(screen: HTMLElement, toast: (t: string) => 
       if (!/^\d{4,}$/.test(pin)) return toast('Use at least 4 digits.');
       const salt = crypto.randomUUID();
       const code = crypto.randomUUID().slice(0, 8);
-      alert(`Write down this recovery code. It is shown only once:\n\n${code}`);
-      if (!confirm('Have you written it down?')) return;
+      await uiSay(`Write down this recovery code. It is shown only once:\n\n${code}`);
+      if (!await uiConfirm('Have you written it down?')) return;
       await SecureStorage.set('lock', { salt, pin: await hash(salt + pin), recovery: await hash(salt + code), finger: !!el('finger').value });
       await refresh();
     };

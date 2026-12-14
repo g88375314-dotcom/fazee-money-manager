@@ -2,6 +2,7 @@ import { CapacitorHttp } from '@capacitor/core';
 import { SecureStorage } from '@aparajita/capacitor-secure-storage';
 import { all, run } from './db';
 import { Item, parse } from './parser';
+import { translate } from './words';
 import { parseUdhaar } from './udhaar';
 
 // Settings and key stay in Android secure storage: never in the database or backups.
@@ -59,6 +60,7 @@ export async function readPending(today: string): Promise<boolean> {
   busy = true;
   let changed = false;
   try {
+    const words = await all('SELECT * FROM dictionary');
     const cats = (await all('SELECT name FROM categories WHERE hidden=0')).map((r) => r.name);
     const learned = Object.fromEntries((await all('SELECT * FROM learned')).map((r) => [r.word, r.category]));
     for (const m of await all("SELECT * FROM messages WHERE status IN('pending','question') AND ai IS NULL")) {
@@ -70,8 +72,8 @@ export async function readPending(today: string): Promise<boolean> {
         const q = await ask(c, `Turn a spending question into JSON {"term": category or keyword or "", "from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}. Today is ${today}. Categories: ${cats}. JSON only.`, m.text);
         result = { term: String(q.term ?? ''), from: String(q.from), to: String(q.to) };
       } else {
-        const u = parseUdhaar(m.text, m.created);
-        const r = parse(m.text, m.created, learned, cats);
+        const u = await parseUdhaar(translate(m.text, words), m.created);
+        const r = parse(translate(m.text, words), m.created, learned, cats);
         if (u || (r.items.length && r.items.every((i) => i.type))) continue;
         tried.add(m.id);
         result = validate(await ask(c, `Read a money note in English or Roman Urdu. Reply with JSON only: {"items":[{"type":"expense|income|transfer|refund|fee|lend|receive|borrow|repay","amount":number,"account":1|2|3,"to":1|2|3,"category":string,"comment":string,"person":string,"days_ago":number}]}. Accounts: 1 Bank (default), 2 Cash, 3 Emergency Fund. "to" is only for transfers. lend = I gave a loan, receive = they paid me back, borrow = I took a loan, repay = I paid back. Categories: ${cats}. Never invent an amount; if unsure return {"items":[]}.`, m.text), m.created);

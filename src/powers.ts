@@ -1,3 +1,4 @@
+import { uiSay } from './ui';
 import { all, batch, run } from './db';
 import { status } from './budget';
 import { takeDate } from './parser';
@@ -79,9 +80,9 @@ export async function apply(m: any, balances: any[], now: string) {
   if (d.kind === 'teach') add('INSERT OR REPLACE INTO shortcuts VALUES(?,?)', d.word, d.text);
   if (d.kind === 'budget') {
     const cat = d.name ? (await all('SELECT id FROM categories WHERE lower(name)=?', [d.name]))[0] : null;
-    if (d.name && !cat) return alert('No category called ' + d.name);
+    if (d.name && !cat) return uiSay('No category called ' + d.name);
     const clash = await all('SELECT id FROM budgets WHERE category_id IS ? AND (end IS NULL OR end>=?)', [cat?.id ?? null, d.start]);
-    if (clash.length) return alert('A budget for this already covers those dates. End it first.');
+    if (clash.length) return uiSay('A budget for this already covers those dates. End it first.');
     add('INSERT INTO budgets(category_id,amount,start,rollover) VALUES(?,?,?,0)', cat?.id ?? null, d.amount, d.start);
   }
   add("UPDATE messages SET status='applied' WHERE id=?", m.id);

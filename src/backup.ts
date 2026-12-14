@@ -1,10 +1,11 @@
+import { uiConfirm } from './ui';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { all, batch, run, setting } from './db';
 
 const tables: Record<string, string[]> = {
   accounts: ['id', 'name', 'opening', 'hidden'],
-  categories: ['id', 'name', 'hidden'],
+  categories: ['id', 'name', 'hidden', 'kind'],
   transactions: ['id', 'type', 'amount', 'from_acc', 'to_acc', 'category_id', 'comment', 'date', 'deleted', 'message_id', 'person_id', 'settles'],
   people: ['id', 'name', 'due'],
   budgets: ['id', 'category_id', 'amount', 'start', 'end', 'rollover'],
@@ -14,6 +15,8 @@ const tables: Record<string, string[]> = {
   learned: ['word', 'category'],
   shortcuts: ['word', 'text'],
   receipts: ['tx', 'data'],
+  notes: ['id', 'text', 'updated'],
+  dictionary: ['word', 'meaning'],
   settings: ['key', 'value'],
 };
 
@@ -32,7 +35,7 @@ export async function restore(file: File): Promise<boolean> {
   const data = JSON.parse(await file.text());
   if (data.app !== 'fazee' || data.version !== 1 || !['accounts', 'categories', 'transactions', 'settings'].every((t) => Array.isArray(data[t])))
     throw new Error('This is not a Fazee backup file.');
-  if (!confirm('Replace ALL current data with this backup?')) return false;
+  if (!await uiConfirm('Replace ALL current data with this backup?')) return false;
   const set: { statement: string; values: unknown[] }[] = [];
   for (const [t, cols] of Object.entries(tables)) {
     set.push({ statement: `DELETE FROM ${t}`, values: [] });
