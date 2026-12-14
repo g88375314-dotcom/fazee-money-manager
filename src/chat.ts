@@ -12,6 +12,8 @@ type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => 
   balances: () => Promise<any[]>; add: () => void; refresh: () => Promise<void> };
 const TYPES = ['expense', 'income', 'transfer', 'refund', 'fee'];
 
+let allAccounts = false;
+
 export async function chat(screen: HTMLElement, c: Ctx) {
   const accounts = await c.balances();
   const kinds = await all('SELECT name, kind FROM categories WHERE hidden=0');
@@ -92,7 +94,7 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     }).join('')}<button class="primary" data-ok="${m.id}">Confirm</button> <button data-drop="${m.id}">Dismiss</button></div>`;
   };
 
-  screen.innerHTML = `${pending ? `<small>${pending} pending</small>` : ''}${aiError ? `<small>${c.esc(aiError)}</small>` : ''}<ul class="balances">${accounts.map((a) => `<li data-acc="${a.id}" role="button" tabindex="0">${c.esc(a.name)}<b>${c.rs(a.balance)}</b></li>`).join('')}</ul>
+  screen.innerHTML = `${pending ? `<small>${pending} pending</small>` : ''}${aiError ? `<small>${c.esc(aiError)}</small>` : ''}<ul class="balances pinned">${accounts.map((a) => `<li data-acc="${a.id}" role="button" tabindex="0">${c.esc(a.name)}<b>${c.rs(a.balance)}</b></li>`).join('')}</ul>
     ${messages.map((m) => `<p class="bubble mine">${c.esc(m.text)}</p>${reply(m)}`).join('')
       || '<p class="bubble">Try: “Paid 500 cash for petrol”.</p>'}
     <button id="allok">Confirm all AI entries</button>
@@ -106,6 +108,18 @@ export async function chat(screen: HTMLElement, c: Ctx) {
   const on = (sel: string, fn: (b: HTMLButtonElement) => unknown) =>
     screen.querySelectorAll<HTMLButtonElement>(sel).forEach((b) => (b.onclick = () => void fn(b)));
   $('add').onclick = c.add;
+  const cards = [...screen.querySelectorAll<HTMLElement>('[data-acc]')];
+  if (cards.length > 3) {
+    const toggle = document.createElement('button');
+    const show = () => {
+      cards.slice(3).forEach((li) => (li.hidden = !allAccounts));
+      toggle.textContent = allAccounts ? 'Show fewer ▴' : `${cards.length - 3} more account(s) ▾`;
+    };
+    toggle.className = 'wide';
+    toggle.onclick = () => { allAccounts = !allAccounts; show(); };
+    screen.querySelector('.pinned')!.append(toggle);
+    show();
+  }
   screen.querySelectorAll<HTMLElement>('[data-acc]').forEach((li) => (li.onclick = () => accountSheet(Number(li.dataset.acc), c)));
   const fromAi = messages.filter((m) => m.status === 'pending' && m.ai)
     .map((m) => screen.querySelector<HTMLButtonElement>(`[data-ok="${m.id}"]`)).filter(Boolean);

@@ -39,6 +39,8 @@ ALTER TABLE categories ADD COLUMN kind TEXT;
 UPDATE categories SET kind='income' WHERE name='Salary';
 UPDATE categories SET kind='both' WHERE name='Other';
 INSERT OR IGNORE INTO categories(name,kind) VALUES('Gift','income'),('Business','income');
+`, `
+ALTER TABLE categories ADD COLUMN parent INTEGER;
 `];
 
 export async function openDb() {

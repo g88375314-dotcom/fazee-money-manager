@@ -52,7 +52,7 @@ type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => 
 const day = (d: string) => new Date(d.slice(0, 10) + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const accounts = () => all('SELECT id, name FROM accounts WHERE COALESCE(hidden,0)=0 ORDER BY id');
 
-function sheet(html: string) {
+export function sheet(html: string) {
   const view = document.createElement('div');
   view.className = 'overlay';
   view.innerHTML = html + '<button class="ok">Save</button><button class="no">Cancel</button>';

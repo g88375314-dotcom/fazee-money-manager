@@ -1,3 +1,4 @@
+import { budgetTree } from './tree';
 import { uiSay, uiConfirm, uiPrompt } from './ui';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { all, batch, run, setting } from './db';
@@ -9,9 +10,16 @@ const addDays = (s: string, n: number) => { const d = date(s); d.setDate(d.getDa
 // The salary day in a month; short months use their last day.
 const onDay = (y: number, m: number, day: number) => iso(new Date(y, m, Math.min(day, new Date(y, m + 1, 0).getDate()), 12));
 const nextMonth = (s: string, day: number) => onDay(date(s).getFullYear(), date(s).getMonth() + 1, day);
-function nextSalary(s: string, day: number) {
+export function nextSalary(s: string, day: number) {
   const same = onDay(date(s).getFullYear(), date(s).getMonth(), day);
   return same > s ? same : nextMonth(s, day);
+}
+
+export async function period(today: string) {
+  const day = Number(await setting('salary_day') ?? 1);
+  const next = nextSalary(today, day);
+  const from = onDay(date(next).getFullYear(), date(next).getMonth() - 1, day);
+  return { day, from, to: addDays(next, -1) };
 }
 
 export async function status(today: string) {
@@ -19,9 +27,11 @@ export async function status(today: string) {
   const budgets = await all(`SELECT b.*, c.name FROM budgets b LEFT JOIN categories c ON c.id=b.category_id ORDER BY b.category_id IS NOT NULL, b.start DESC`);
   const spends = await all(`SELECT type, amount, category_id, substr(date,1,10) d FROM transactions
     WHERE deleted=0 AND type IN('expense','fee','refund')`);
+  const kids = await all('SELECT id, parent FROM categories WHERE parent IS NOT NULL');
   return budgets.map((b) => {
     const spent = (from: string, to: string) => spends.filter((t) => t.d >= from && t.d <= to &&
-      (!b.category_id || t.category_id === b.category_id))
+      (!b.category_id || t.category_id === b.category_id ||
+      kids.some((k) => k.parent === b.category_id && k.id === t.category_id)))
       .reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0);
     const ended = !!b.end && b.end < today;
     const last = ended ? b.end : today;
@@ -81,22 +91,7 @@ export async function budgetScreen(screen: HTMLElement, c: Ctx) {
   const total = live.find((b) => !b.category_id)?.limit;
   const given = live.filter((b) => b.category_id).reduce((s, b) => s + b.limit, 0);
   screen.innerHTML = `
-    <ul class="balances"><li>Total budget<b>${total ? c.rs(total) : 'Not set'}</b></li><li>In categories<b>${c.rs(given)}</b></li>
-      ${total ? `<li>${total >= given ? 'Unassigned' : 'Over total'}<b>${c.rs(Math.abs(total - given))}</b></li>` : ''}</ul>
-    ${recurring.filter((r) => r.next <= today).map((r) => `<div class="card">Due: <b>${c.esc(r.name)}</b> ${c.rs(r.amount)}
-      <br><button data-pay="${r.id}">Record</button><button data-skip="${r.id}">Skip</button></div>`).join('')}
-    ${budgets.map((b) => `<div class="card"><b>${c.esc(b.name ?? 'Overall')}</b>
-      <small>${b.from} to ${b.to}${b.ended ? ' (ended)' : b.active ? '' : ' (not started)'}</small>
-      <progress max="${b.limit}" value="${b.used}"></progress>
-      ${c.rs(b.used)} of ${c.rs(b.limit)}, ${b.used > b.limit ? 'over by ' + c.rs(b.used - b.limit) : c.rs(b.limit - b.used) + ' left'}
-      <br>${b.end && b.end <= today ? `<button data-copy="${b.id}">Copy to next month</button>` : `<button data-end="${b.id}">End today</button>`}
-      <button data-remove="${b.id}">Delete</button></div>`).join('') || '<p>No budgets yet.</p>'}
-    <details class="card" id="new"><summary>New budget</summary>
-      <label>For<select id="cat"><option value="">Total (all spending)</option>${options}</select></label>
-      <button id="newcat">+ New category</button>
-      ${field('amount', 'Monthly amount')}${field('start', 'Start date', 'date')}${field('end', 'End date (optional)', 'date')}
-      <label>Carry unused money forward<select id="roll"><option value="0">No</option><option value="1">Yes</option></select></label>
-      <button class="primary" id="addBudget">Save budget</button></details>
+    <div id="tree"></div>
     <details class="card"><summary>Recurring payments</summary>
       ${recurring.map((r) => `<small>${c.esc(r.name)}: ${c.rs(r.amount)}, next ${r.next}
         <button data-stop="${r.id}">Remove</button></small>`).join('')}
@@ -116,45 +111,8 @@ export async function budgetScreen(screen: HTMLElement, c: Ctx) {
   const paisa = (id: string) => Math.round(Number(el(id).value.replace(/,/g, '')) * 100);
   const on = (sel: string, fn: (b: HTMLButtonElement) => unknown) =>
     screen.querySelectorAll<HTMLButtonElement>(sel).forEach((b) => (b.onclick = async () => { await fn(b); }));
-  el('start').value = today;
+  await budgetTree(el('tree'), c);
 
-  on('#newcat', async () => {
-    const name = (await uiPrompt('Category name'))?.trim();
-    if (!name) return;
-    await run('INSERT OR IGNORE INTO categories(name) VALUES(?)', [name]);
-    await c.refresh();
-    document.querySelector<HTMLDetailsElement>('#new')!.open = true;
-    const select = document.querySelector<HTMLSelectElement>('#cat')!;
-    select.value = [...select.options].find((o) => o.text === name)?.value ?? '';
-  });
-  on('#addBudget', async () => {
-    const [cat, start, end] = [el('cat').value || null, el('start').value, el('end').value || null];
-    if (!(paisa('amount') > 0) || !start || (end && end < start)) return uiSay('Check the amount and dates.');
-    if (budgets.some((b) => b.category_id === (cat && Number(cat)) && (!b.end || b.end >= start) && (!end || end >= b.start)))
-      return uiSay('A budget for this already covers those dates. End it first.');
-    await run('INSERT INTO budgets(category_id,amount,start,end,rollover) VALUES(?,?,?,?,?)',
-      [cat, paisa('amount'), start, end, Number(el('roll').value)]);
-    await c.refresh();
-  });
-  on('[data-end]', async (b) => {
-    if (!await uiConfirm('End this budget today?')) return;
-    await run('UPDATE budgets SET end=? WHERE id=?', [today, b.dataset.end]);
-    await c.refresh();
-  });
-  on('[data-copy]', (b) => {
-    const old = budgets.find((x) => x.id === Number(b.dataset.copy));
-    el('cat').value = String(old.category_id ?? '');
-    el('amount').value = String(old.amount / 100);
-    el('roll').value = String(old.rollover);
-    el('start').value = nextSalary(old.end, old.day);
-    screen.querySelector<HTMLDetailsElement>('#new')!.open = true;
-    el('amount').scrollIntoView();
-  });
-  on('[data-remove]', async (b) => {
-    if (!await uiConfirm('Delete this budget? Your entries stay.')) return;
-    await run('DELETE FROM budgets WHERE id=?', [b.dataset.remove]);
-    await c.refresh();
-  });
   on('#addRecurring', async () => {
     const [name, next] = [el('rname').value.trim(), el('rnext').value];
     if (!name || !next || !(paisa('ramount') > 0)) return uiSay('Enter name, amount and date.');
