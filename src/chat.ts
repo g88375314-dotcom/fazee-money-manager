@@ -42,7 +42,7 @@ export async function chat(screen: HTMLElement, c: Ctx) {
   const twice = (m: any, items: any[]) => items.some((i) => saved.some((t) => t.amount === i.amount && t.type === i.type
     && Math.abs(Date.parse(m.created) - Date.parse(t.date)) <= 600000));
   const words = await all('SELECT * FROM dictionary');
-   const readings = new Map<number, Item[] | null>();
+  const readings = new Map<number, Item[] | null>();
   for (const m of messages) readings.set(m.id, await parseUdhaar(translate(m.text, words), m.created));
   const reply = (m: any) => {
     if (commands[m.id]) return commands[m.id];
@@ -65,7 +65,7 @@ export async function chat(screen: HTMLElement, c: Ctx) {
         <br><button data-undo="${m.id}">Undo</button></div>`;
     }
     const u = readings.get(m.id);
-        let r: Result = u ? { items: u, why: '' } : parse(translate(m.text, words), m.created, learned, cats);
+    let r: Result = u ? { items: u, why: '' } : parse(translate(m.text, words), m.created, learned, cats);
     const asked = r.items.length === 1 && !r.items[0].type && !r.items[0].category ? unclear(m.text, m.created) : null;
     if (asked) r = { items: asked, why: '' };
     if (m.ai && !u && (!r.items.length || r.items.some((i) => !i.type))) r = { items: JSON.parse(m.ai), why: '' };
