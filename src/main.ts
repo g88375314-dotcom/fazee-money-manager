@@ -65,7 +65,8 @@ async function draw() {
   if (tab === 'chat') {
     await chat(screen, { esc, rs, now, balances, add: () => form(), refresh: render });
     const h = document.createElement('button');
-    h.textContent = 'View history';
+    h.textContent = 'View history ›';
+    h.className = 'link';
     h.onclick = () => { tab = 'history'; render(); };
     screen.querySelector('.balances')!.after(h);
     const line = await summary({ esc, rs, now, refresh: render });
@@ -128,11 +129,11 @@ async function draw() {
     screen.innerHTML = `<div class="card"><h2>Backup</h2><button class="primary" id="backup">Back up now</button>
       <label>Restore from file<input type="file" id="file" accept=".json,application/json"></label></div>
       <details class="card"><summary>Accounts</summary><button id="newacc">Add account</button>
-      ${(await balances()).map((a) => `<div class="card">${esc(a.name)}: ${rs(a.balance)}<br><button data-amount="${a.id}">Edit amount</button><button data-ren="${a.id}">Rename</button>
+      ${(await balances()).map((a) => `<div class="card row"><span>${esc(a.name)}<br><b>${rs(a.balance)}</b></span><button data-amount="${a.id}">Edit amount</button><button data-ren="${a.id}">Rename</button>
         ${a.id === 1 ? '<small>Main account</small>' : `<button data-drop="${a.id}">Delete</button>`}</div>`).join('')}
       </details>
       <details class="card"><summary>Categories</summary><button id="new">Add expense category</button><button id="newin">Add income source</button>
-      ${cats.map((c) => `<div class="card">${esc(c.name)} ${c.hidden ? '(hidden)' : ''}
+      ${cats.map((c) => `<div class="card row"><span>${esc(c.name)} ${c.hidden ? '(hidden)' : ''}</span>
         <button data-name="${c.id}">Rename</button><button data-hide="${c.id}">${c.hidden ? 'Show' : 'Hide'}</button></div>`).join('')}</details>`;
     $('backup').onclick = () => backup().catch((e) => toast('Backup not shared: ' + e.message));
     $('file').onchange = async () => {

@@ -49,6 +49,7 @@ async function remind(id: number, name: string, due: string) {
 }
 
 type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string; refresh: () => Promise<void> };
+const day = (d: string) => new Date(d.slice(0, 10) + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const accounts = () => all('SELECT id, name FROM accounts WHERE COALESCE(hidden,0)=0 ORDER BY id');
 
 function sheet(html: string) {
@@ -117,11 +118,11 @@ export async function udhaarScreen(screen: HTMLElement, c: Ctx) {
       <label><span id="accLabel">Given from</span><select id="acc">${options(accs, 1, c.esc)}<option value="0">Old udhaar (balances unchanged)</option></select></label>
       <button class="primary" id="save">Save</button></details>
     ${loans.filter((l) => l.left > 0).map((l) => `<div class="card"><b>${c.esc(l.name)}</b>
-      ${l.type === 'lend' ? 'owes me' : ': I owe'} <b>${c.rs(l.left)}</b><small>${l.date.slice(0, 10)}, originally ${c.rs(l.amount)}</small>
+      ${l.type === 'lend' ? 'owes me' : ': I owe'} <b>${c.rs(l.left)}</b><small>${day(l.date)}, originally ${c.rs(l.amount)}</small>
       <button class="primary" data-paid="${l.id}">${l.type === 'lend' ? 'Has paid' : 'I have paid'}</button>${actions(l)}</div>`).join('')}
     <details class="card"><summary>Udhaar history</summary>
-      ${loans.filter((l) => !l.left).map((l) => `<small>Settled: ${c.esc(l.name)}, ${c.rs(l.amount)}, ${l.date.slice(0, 10)}</small>`).join('')}
-      ${rows.map((r) => `<small>${r.date.slice(0, 10)} ${c.esc(list.find((p) => p.id === r.person_id)?.name)}: ${UDHAAR[r.type]} ${c.rs(r.amount)}
+      ${loans.filter((l) => !l.left).map((l) => `<small>Settled: ${c.esc(l.name)}, ${c.rs(l.amount)}, ${day(l.date)}</small>`).join('')}
+      ${rows.map((r) => `<small>${day(r.date)} ${c.esc(list.find((p) => p.id === r.person_id)?.name)}: ${UDHAAR[r.type]} ${c.rs(r.amount)}
         ${actions(r)}</small>`).join('')}</details>
     <details class="card"><summary>Due dates</summary>${list.filter((p) => p.net).map((p) =>
       `<label>${c.esc(p.name)}<input type="date" data-due="${p.id}" value="${p.due ?? ''}"></label>`).join('')}</details>`;

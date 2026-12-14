@@ -3,7 +3,7 @@ import { status } from './budget';
 import { people } from './udhaar';
 
 type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string; refresh: () => Promise<void> };
-const COLORS = ['#0b9e96', '#e3a008', '#5b6ee1', '#e05d5d', '#8a63d2', '#4c9f50', '#d9779f', '#7b8a93'];
+const COLORS = ['#4F9D69', '#8DFFCD', '#2F6B46', '#BEE6CE', '#68D89B', '#A7C957', '#BCFFDB', '#7B8F83'];
 let month = '';
 
 const shift = (m: string, n: number) => {
@@ -99,11 +99,11 @@ export async function statsScreen(screen: HTMLElement, c: Ctx) {
       : '<p>No spending this month.</p>'}
     ${month === today.slice(0, 7) && budgets.length ? `<h2>Budget vs actual</h2>${budgets.map((b) =>
       `<small>${c.esc(b.name ?? 'Overall')}: ${c.rs(b.used)} of ${c.rs(b.limit)}<progress max="${b.limit}" value="${b.used}"></progress></small>`).join('')}` : ''}
-    <h2>${year}</h2><div class="bars">${months.map((x) =>
-      `<button data-month="${x.m}" aria-label="${x.m} ${c.rs(x.v)}"><i style="height:${Math.max(0, x.v / max) * 100}px"></i>${x.m.slice(5)}</button>`).join('')}</div>
+    <h2>${year}</h2><div class="bars" ${used.length ? '' : 'hidden'}>${months.map((x) =>
+      `<button data-month="${x.m}" aria-label="${x.m} ${c.rs(x.v)}"><i style="height:${Math.max(0, x.v / max) * 100}px"></i>${'JFMAMJJASOND'[Number(x.m.slice(5)) - 1]}</button>`).join('')}</div>
     <p>${used.length ? `Highest: ${used[0].m} (${c.rs(used[0].v)}). Lowest: ${used.at(-1)!.m} (${c.rs(used.at(-1)!.v)}).` : 'No spending this year.'}</p>
     <h2>Balances, last 6 months</h2><svg viewBox="0 0 300 120" width="100%">${lines.map((l, i) =>
-      `<polyline fill="none" stroke="${COLORS[i % 8]}" stroke-width="3" points="${l.map((v, x) =>
+      `<polyline fill="none" stroke="${COLORS[i % 8]}" stroke-width="3" stroke-dasharray="${['0', '8 5', '2 4'][i % 3]}" points="${l.map((v, x) =>
         `${x * 58 + 5},${115 - ((v - low) / (high - low)) * 110}`).join(' ')}"/>`).join('')}</svg>
     <p>${accounts.map((a, i) => `<span style="color:${COLORS[i % 8]}">●</span> ${c.esc(a.name)} ${c.rs(lines[i][5])}`).join(' ')}</p>
     <h2>Udhaar</h2><p>Owed to me ${c.rs(persons.reduce((s, p) => s + Math.max(0, p.net), 0))}.
