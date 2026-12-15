@@ -86,12 +86,12 @@ export async function statsScreen(screen: HTMLElement, c: Ctx) {
   const todays = rows.filter((r) => isSpend(r) && r.date.startsWith(today));
 
   screen.innerHTML = `
-    <details class="card"><summary><span>Today: <b>${c.rs(sum(todays))}</b></span></summary>
+    <details class="card" data-tone="info"><summary><span>Today: <b class="tone-amt">${c.rs(sum(todays))}</b></span></summary>
       ${list(todays)}<small>${budgets.length ? 'Safe to spend today: ' + c.rs(safe) : 'No active budget.'}</small></details>
     <label>Month<input type="month" id="month" value="${month}"></label>
-    <ul class="balances"><li><span>Income</span><b>${c.rs(income)}</b></li><li><span>Spent</span><b>${c.rs(spent)}</b></li><li><span>Saved</span><b>${c.rs(income - spent)}</b></li></ul>
+    <ul class="balances"><li data-tone="pos"><span>Income</span><b class="tone-amt">${c.rs(income)}</b></li><li data-tone="neg"><span>Spent</span><b class="tone-amt">${c.rs(spent)}</b></li><li data-tone="${income - spent >= 0 ? 'vault' : 'neg'}"><span>Saved</span><b class="tone-amt">${c.rs(income - spent)}</b></li></ul>
     <p>${enough ? `Last month by this day: ${c.rs(sum(previous))}.` : 'Not enough data yet to compare with last month.'}</p>
-    <h2>Suggestions</h2>${shown.map(([id, text]) => `<div class="card"><p>${c.esc(text)}</p>
+    <h2>Suggestions</h2>${shown.map(([id, text]) => `<div class="card" data-tone="${id.startsWith('good') ? 'pos' : id.startsWith('spare') ? 'vault' : 'warn'}"><p>${c.esc(text)}</p>
       <div class="actions"><button data-tip="${c.esc(id)}">Dismiss</button></div></div>`).join('') || '<p class="muted-note">Nothing to suggest right now.</p>'}
     <h2>Categories</h2>${total ? `<div class="donut" style="background:conic-gradient(${gradient})"></div>
       ${slices.map((s, i) => `<details class="card"><summary><span><span style="color:${COLORS[i % 8]}">●</span>

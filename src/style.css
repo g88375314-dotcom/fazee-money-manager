@@ -64,6 +64,26 @@
   --radius-md: 14px;
   --radius-sm: 13px;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --tone-pos-bg: linear-gradient(160deg, rgba(235, 250, 241, 0.96), rgba(223, 245, 232, 0.90));
+  --tone-pos-glass: linear-gradient(160deg, rgba(232, 251, 240, var(--glass-hi, 0.78)), rgba(214, 245, 227, var(--glass-lo, 0.60)));
+  --tone-pos-edge: rgba(27, 107, 69, 0.22);
+  --tone-pos-ink: #145a38;
+  --tone-neg-bg: linear-gradient(160deg, rgba(254, 243, 245, 0.96), rgba(251, 233, 237, 0.90));
+  --tone-neg-glass: linear-gradient(160deg, rgba(255, 240, 243, var(--glass-hi, 0.78)), rgba(250, 224, 230, var(--glass-lo, 0.60)));
+  --tone-neg-edge: rgba(198, 47, 69, 0.20);
+  --tone-neg-ink: #b0253a;
+  --tone-warn-bg: linear-gradient(160deg, rgba(254, 249, 236, 0.96), rgba(252, 242, 218, 0.90));
+  --tone-warn-glass: linear-gradient(160deg, rgba(255, 248, 232, var(--glass-hi, 0.78)), rgba(252, 238, 206, var(--glass-lo, 0.60)));
+  --tone-warn-edge: rgba(190, 125, 18, 0.22);
+  --tone-warn-ink: #925406;
+  --tone-info-bg: linear-gradient(160deg, rgba(238, 246, 254, 0.96), rgba(226, 239, 251, 0.90));
+  --tone-info-glass: linear-gradient(160deg, rgba(236, 246, 255, var(--glass-hi, 0.78)), rgba(219, 236, 252, var(--glass-lo, 0.60)));
+  --tone-info-edge: rgba(45, 108, 170, 0.20);
+  --tone-info-ink: #1b5692;
+  --tone-vault-bg: linear-gradient(160deg, rgba(234, 248, 247, 0.96), rgba(221, 243, 240, 0.90));
+  --tone-vault-glass: linear-gradient(160deg, rgba(232, 249, 247, var(--glass-hi, 0.78)), rgba(212, 240, 237, var(--glass-lo, 0.60)));
+  --tone-vault-edge: rgba(18, 128, 122, 0.20);
+  --tone-vault-ink: #0f6863;
 }
 
 html.dark {
@@ -118,6 +138,26 @@ html.dark {
   --glass-nav-active: linear-gradient(160deg, rgba(48, 86, 65, 0.82), rgba(26, 52, 39, 0.68));
   --glass-btn-border: rgba(255, 255, 255, var(--glass-dark-edge, 0.18));
   --glass-danger-border: rgba(255, 122, 138, 0.34);
+  --tone-pos-bg: linear-gradient(160deg, rgba(20, 46, 33, 0.94), rgba(15, 34, 25, 0.90));
+  --tone-pos-glass: linear-gradient(160deg, rgba(24, 58, 41, var(--glass-hi, 0.72)), rgba(15, 36, 26, var(--glass-lo, 0.54)));
+  --tone-pos-edge: rgba(68, 198, 128, 0.24);
+  --tone-pos-ink: #63e39f;
+  --tone-neg-bg: linear-gradient(160deg, rgba(48, 21, 27, 0.94), rgba(34, 16, 21, 0.90));
+  --tone-neg-glass: linear-gradient(160deg, rgba(64, 26, 34, var(--glass-hi, 0.72)), rgba(38, 17, 23, var(--glass-lo, 0.54)));
+  --tone-neg-edge: rgba(255, 122, 138, 0.24);
+  --tone-neg-ink: #ff8e9c;
+  --tone-warn-bg: linear-gradient(160deg, rgba(46, 34, 17, 0.94), rgba(33, 25, 14, 0.90));
+  --tone-warn-glass: linear-gradient(160deg, rgba(60, 44, 20, var(--glass-hi, 0.72)), rgba(36, 27, 14, var(--glass-lo, 0.54)));
+  --tone-warn-edge: rgba(245, 180, 66, 0.24);
+  --tone-warn-ink: #f6c260;
+  --tone-info-bg: linear-gradient(160deg, rgba(20, 35, 50, 0.94), rgba(15, 26, 38, 0.90));
+  --tone-info-glass: linear-gradient(160deg, rgba(24, 44, 64, var(--glass-hi, 0.72)), rgba(16, 29, 44, var(--glass-lo, 0.54)));
+  --tone-info-edge: rgba(110, 178, 245, 0.24);
+  --tone-info-ink: #7ec2ff;
+  --tone-vault-bg: linear-gradient(160deg, rgba(16, 41, 41, 0.94), rgba(13, 31, 31, 0.90));
+  --tone-vault-glass: linear-gradient(160deg, rgba(20, 52, 52, var(--glass-hi, 0.72)), rgba(13, 34, 34, var(--glass-lo, 0.54)));
+  --tone-vault-edge: rgba(74, 210, 200, 0.24);
+  --tone-vault-ink: #66ded5;
 }
 
 html.liquid-glass {
@@ -389,7 +429,7 @@ main {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 6px 14px calc(61px + env(safe-area-inset-bottom, 0px));
+  padding: 6px 14px calc(63px + env(safe-area-inset-bottom, 0px));
 }
 
 main > * {
@@ -468,6 +508,105 @@ html.liquid-glass .bubble.mine {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+/* Content-driven semantic color accents (subtle, hairline-framed, theme-aware) */
+.card[data-tone='pos'],
+.balances li[data-tone='pos'],
+.done-bar[data-tone='pos'],
+.budget.level0[data-tone='pos'] {
+  background: var(--tone-pos-bg);
+  border-color: var(--tone-pos-edge);
+}
+.card[data-tone='neg'],
+.balances li[data-tone='neg'],
+.done-bar[data-tone='neg'],
+.budget.level0[data-tone='neg'] {
+  background: var(--tone-neg-bg);
+  border-color: var(--tone-neg-edge);
+}
+.card[data-tone='warn'],
+.balances li[data-tone='warn'],
+.done-bar[data-tone='warn'],
+.budget.level0[data-tone='warn'] {
+  background: var(--tone-warn-bg);
+  border-color: var(--tone-warn-edge);
+}
+.card[data-tone='info'],
+.balances li[data-tone='info'],
+.done-bar[data-tone='info'],
+.budget.level0[data-tone='info'] {
+  background: var(--tone-info-bg);
+  border-color: var(--tone-info-edge);
+}
+.card[data-tone='vault'],
+.balances li[data-tone='vault'],
+.done-bar[data-tone='vault'],
+.budget.level0[data-tone='vault'] {
+  background: var(--tone-vault-bg);
+  border-color: var(--tone-vault-edge);
+}
+
+html.liquid-glass .card[data-tone='pos'],
+html.liquid-glass .balances li[data-tone='pos'],
+html.liquid-glass .done-bar[data-tone='pos'],
+html.liquid-glass .budget.level0[data-tone='pos'] {
+  background: var(--tone-pos-glass);
+}
+html.liquid-glass .card[data-tone='neg'],
+html.liquid-glass .balances li[data-tone='neg'],
+html.liquid-glass .done-bar[data-tone='neg'],
+html.liquid-glass .budget.level0[data-tone='neg'] {
+  background: var(--tone-neg-glass);
+}
+html.liquid-glass .card[data-tone='warn'],
+html.liquid-glass .balances li[data-tone='warn'],
+html.liquid-glass .done-bar[data-tone='warn'],
+html.liquid-glass .budget.level0[data-tone='warn'] {
+  background: var(--tone-warn-glass);
+}
+html.liquid-glass .card[data-tone='info'],
+html.liquid-glass .balances li[data-tone='info'],
+html.liquid-glass .done-bar[data-tone='info'],
+html.liquid-glass .budget.level0[data-tone='info'] {
+  background: var(--tone-info-glass);
+}
+html.liquid-glass .card[data-tone='vault'],
+html.liquid-glass .balances li[data-tone='vault'],
+html.liquid-glass .done-bar[data-tone='vault'],
+html.liquid-glass .budget.level0[data-tone='vault'] {
+  background: var(--tone-vault-glass);
+}
+
+[data-tone='pos'] .tone-amt,
+[data-tone='pos'] .done-summary svg {
+  color: var(--tone-pos-ink);
+}
+[data-tone='neg'] .tone-amt,
+[data-tone='neg'] .done-summary svg {
+  color: var(--tone-neg-ink);
+}
+[data-tone='warn'] .tone-amt,
+[data-tone='warn'] .done-summary svg {
+  color: var(--tone-warn-ink);
+}
+[data-tone='info'] .tone-amt,
+[data-tone='info'] .done-summary svg {
+  color: var(--tone-info-ink);
+}
+[data-tone='vault'] .tone-amt,
+[data-tone='vault'] .done-summary svg {
+  color: var(--tone-vault-ink);
+}
+
+#list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#list h2 {
+  margin: 8px 0 0;
 }
 
 .card p {
@@ -1126,6 +1265,7 @@ details > button,
   position: sticky;
   bottom: 2px;
   margin-top: auto;
+  margin-inline: auto;
   width: 100%;
   display: flex;
   align-items: center;
@@ -1133,6 +1273,16 @@ details > button,
   padding: 8px;
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
+  transition: width 0.24s var(--ease), padding 0.24s var(--ease), gap 0.24s var(--ease), border-radius 0.24s var(--ease);
+}
+
+.composer.idle {
+  width: 50%;
+  min-width: 172px;
+  padding: 5px;
+  gap: 6px;
+  border-radius: 18px;
+  cursor: text;
 }
 
 .composer input#text {
@@ -1147,6 +1297,16 @@ details > button,
   background: var(--surface-soft);
   font-size: 0.94rem;
   line-height: 1.25;
+  text-overflow: ellipsis;
+  transition: height 0.24s var(--ease), min-height 0.24s var(--ease), padding 0.24s var(--ease), border-radius 0.24s var(--ease), background-color 0.16s var(--ease), border-color 0.16s var(--ease);
+}
+
+.composer.idle input#text {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 13px;
+  font-size: 0.84rem;
 }
 
 .composer input#text:focus {
@@ -1170,6 +1330,15 @@ details > button,
   width: 42px;
   min-width: 42px;
   padding: 0;
+  transition: width 0.24s var(--ease), min-width 0.24s var(--ease), height 0.24s var(--ease), min-height 0.24s var(--ease), border-radius 0.24s var(--ease);
+}
+
+.composer.idle #add {
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  border-radius: 13px;
 }
 
 .composer #add svg {
@@ -1181,6 +1350,20 @@ details > button,
 
 .composer #send {
   padding: 0 18px;
+  overflow: hidden;
+  transition: opacity 0.18s var(--ease), padding 0.24s var(--ease), width 0.24s var(--ease), margin-left 0.24s var(--ease);
+}
+
+.composer.idle #send,
+html.liquid-glass .composer.idle #send {
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  margin-left: -6px;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* Bottom navigation dock — shrinks smoothly like iOS Photos / Instagram */
@@ -1206,7 +1389,7 @@ nav {
 nav button {
   flex: 1;
   min-width: 0;
-  min-height: 40px;
+  min-height: 42px;
   padding: 2px;
   border: 0;
   border-radius: 16px;
@@ -1272,7 +1455,7 @@ nav.compact {
 }
 
 nav.compact button {
-  min-height: 34px;
+  min-height: 36px;
   padding: 2px;
   border-radius: 999px;
   gap: 0;
@@ -1357,6 +1540,10 @@ main .budget button.head:hover {
   height: 100%;
   background: linear-gradient(90deg, var(--accent), #52cf8d);
   border-radius: 6px;
+}
+
+.meter.warn i {
+  background: linear-gradient(90deg, #d97706, #f59e0b);
 }
 
 .meter.over i {

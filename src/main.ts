@@ -3,14 +3,14 @@ import { all, batch, openDb, run, setting } from './db';
 import { backup, restore } from './backup';
 import { chat } from './chat';
 import { icons } from './icons';
-import { uiConfirm, uiPrompt, uiSay, spentLabel } from './ui';
+import { entryTone, uiConfirm, uiPrompt, uiSay, spentLabel } from './ui';
 import { backButton, dictionary, editBalance, notesScreen } from './extras';
 import { setAccounts } from './parser';
 import { editEntry, sheet } from './udhaar';
 import { backupDue, safetySettings, unlock, viewReceipt } from './safety';
 import { aiSettings, readPending, retry } from './ai';
 import { statsScreen } from './stats';
-import { budgetScreen, status as budgetStatus, summary } from './budget';
+import { budgetScreen, status as budgetStatus } from './budget';
 import { udhaarScreen } from './udhaar';
 
 const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
@@ -176,10 +176,8 @@ async function draw() {
     h.textContent = 'View history ›';
     h.className = 'link';
     h.onclick = () => { tab = 'history'; render(); };
-    const line = await summary({ esc, rs, now, refresh: render });
     if (await backupDue()) screen.insertAdjacentHTML('afterbegin', '<small class="muted-note">No backup in the last 7 days. Go to More › Back up.</small>');
     screen.prepend(h);
-    if (line) screen.insertAdjacentHTML('afterbegin', `<div class="card">${line}</div>`);
     screen.scrollTop = screen.scrollHeight;
     readPending(now().slice(0, 10)).then((changed) => { if (changed && tab === 'chat') render(); });
   } else if (tab === 'history') {
@@ -199,9 +197,10 @@ async function draw() {
         `${r.category} ${r.person} ${r.comment} ${r.source} ${r.target} ${r.amount / 100} ${r.date}`.toLowerCase().includes(search.toLowerCase()));
       let day = '';
       $('list').innerHTML = shown.slice(0, limit).map((r) => {
-        const head = r.date.slice(0, 10) === day ? '' : `<h2 style="margin:14px 0 8px">${new Date((day = r.date.slice(0, 10)) + 'T12:00')
+        const head = r.date.slice(0, 10) === day ? '' : `<h2>${new Date((day = r.date.slice(0, 10)) + 'T12:00')
           .toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</h2>`;
-        return `${head}<details class="card" style="margin-bottom:10px"><summary><span><b>${rs(r.amount)}</b> · ${spentName(r.type)}</span>
+        const tone = entryTone(r.type);
+        return `${head}<details class="card" ${tone ? `data-tone="${tone}"` : ''}><summary><span><b class="${tone ? 'tone-amt' : ''}">${rs(r.amount)}</b> · ${spentName(r.type)}</span>
           <small>${esc(r.person ?? r.category ?? '')} ${esc([r.source, r.target].filter(Boolean).join(' → '))}</small></summary>
           <small>${r.date.slice(11)}${r.comment ? ' · ' + esc(r.comment) : ''}</small>
           <div class="actions">
@@ -253,10 +252,10 @@ async function draw() {
         </div>
         <button class="icon-btn sm" data-catmenu="1" title="Category options" aria-label="Category options" aria-expanded="false">${icons.dots}</button>
       </div></div>`;
-    screen.innerHTML = `<div class="card"><h2>Backup</h2>
+    screen.innerHTML = `<div class="card" data-tone="vault"><h2>Backup</h2>
         <div class="actions"><button class="primary" id="backup">Back up now</button></div>
         <label>Restore from file<input type="file" id="file" accept=".json,application/json"></label></div>
-      <details class="card"><summary><span>Appearance</span><small id="appState">${themeLabel(theme)} · Glass ${glass.on ? 'On' : 'Off'}</small></summary>
+      <details class="card" data-tone="info"><summary><span>Appearance</span><small id="appState">${themeLabel(theme)} · Glass ${glass.on ? 'On' : 'Off'}</small></summary>
         <div class="setting-block">
           <span class="setting-label">Dark mode</span>
           <div class="chips" role="group" aria-label="Dark mode">

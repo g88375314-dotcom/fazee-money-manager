@@ -1,4 +1,4 @@
-import { uiConfirm, uiSay, spentLabel } from './ui';
+import { accTone, entryTone, uiConfirm, uiSay, spentLabel } from './ui';
 import { all, batch, run } from './db';
 import { icons } from './icons';
 import { parse, Item, Result } from './parser';
@@ -108,13 +108,14 @@ export async function chat(screen: HTMLElement, c: Ctx) {
       // The app does the arithmetic, never the AI.
       const total = q && spends.filter((t) => t.d.slice(0, q.from.length) >= q.from && t.d.slice(0, q.to.length) <= q.to
         && t.words.includes(q.term.toLowerCase())).reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0);
-      return `<div class="card">${q ? `${c.esc(q.term || 'All spending')} (${c.esc(q.from)}${q.to !== q.from ? ' to ' + c.esc(q.to) : ''}): <b>${c.rs(total)}</b>`
+      return `<div class="card" data-tone="info">${q ? `${c.esc(q.term || 'All spending')} (${c.esc(q.from)}${q.to !== q.from ? ' to ' + c.esc(q.to) : ''}): <b class="tone-amt">${c.rs(total)}</b>`
         : 'I need AI for this question. Try: how much on petrol this month?'}
         <div class="actions"><button data-drop="${m.id}">Dismiss</button></div></div>`;
     }
     if (m.status === 'done') {
       const rows = saved.filter((t) => t.message_id === m.id);
       const first = rows[0];
+      const tone = first ? entryTone(first.type) : '';
       const tag = first
         ? (persons.find((p) => p.id === first.person_id)?.name
           ?? catName(first.category_id)
@@ -124,8 +125,8 @@ export async function chat(screen: HTMLElement, c: Ctx) {
         ? [rows.map((t) => c.rs(t.amount)).join(' + '), tag].filter(Boolean).join(' · ')
         : 'Removed';
       return `<div class="done-wrap">
-        <div class="done-bar">
-          <span class="done-summary">${rows.length ? icons.check : ''}<span>${c.esc(detail)}</span></span>
+        <div class="done-bar" ${tone ? `data-tone="${tone}"` : ''}>
+          <span class="done-summary">${rows.length ? icons.check : ''}<span class="${tone ? 'tone-amt' : ''}">${c.esc(detail)}</span></span>
           <div class="done-actions">
             <button class="icon-btn sm" ${rows.length ? `data-edit-msg="${m.id}"` : `data-undo="${m.id}"`} title="Edit entry" aria-label="Edit entry">${icons.pencil}</button>
             <button class="icon-btn sm chev-btn" data-details="${m.id}" title="Entry details" aria-label="Entry details" aria-expanded="false">${icons.chevron}</button>
@@ -139,8 +140,9 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     const asked = r.items.length === 1 && !r.items[0].type && !r.items[0].category ? unclear(m.text, m.created) : null;
     if (asked) r = { items: asked, why: '' };
     if (m.ai && !u && (!r.items.length || r.items.some((i) => !i.type))) r = { items: JSON.parse(m.ai), why: '' };
-    if (!r.items.length) return `<div class="card">Pending. ${r.why}<div class="actions"><button data-drop="${m.id}">Dismiss</button></div></div>`;
-    return `<div class="card" data-msg="${m.id}">${twice(m, r.items) ? '<small>⚠ You saved the same amount a few minutes ago.</small>' : ''}${r.items.map((i) => {
+    if (!r.items.length) return `<div class="card" data-tone="warn">Pending. ${r.why}<div class="actions"><button data-drop="${m.id}">Dismiss</button></div></div>`;
+    const draftTone = entryTone(r.items[0]?.type ?? '') || 'info';
+    return `<div class="card" data-tone="${draftTone}" data-msg="${m.id}">${twice(m, r.items) ? '<small>⚠ You saved the same amount a few minutes ago.</small>' : ''}${r.items.map((i) => {
       // similar names: leave blank so the user chooses
       const like = persons.filter((x) => x.name.toLowerCase().startsWith((i.person ?? '').toLowerCase()));
       const exact = like.find((x) => x.name.toLowerCase() === i.person?.toLowerCase());
@@ -172,7 +174,7 @@ export async function chat(screen: HTMLElement, c: Ctx) {
   const accStrip = document.getElementById('accStrip');
   if (accStrip) {
     accStrip.hidden = false;
-    accStrip.innerHTML = `<ul class="balances">${accounts.map((a) => `<li data-acc="${a.id}" role="button" tabindex="0"><span>${c.esc(a.name)}</span><b>${c.rs(a.balance)}</b></li>`).join('')}</ul>`;
+    accStrip.innerHTML = `<ul class="balances">${accounts.map((a) => `<li data-acc="${a.id}" data-tone="${accTone(a.name, a.balance)}" role="button" tabindex="0"><span>${c.esc(a.name)}</span><b class="tone-amt">${c.rs(a.balance)}</b></li>`).join('')}</ul>`;
     const cards = [...accStrip.querySelectorAll<HTMLElement>('[data-acc]')];
     if (cards.length > 3) {
       const toggle = document.createElement('button');
@@ -192,16 +194,35 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     ${messages.map((m) => `<div class="chat-item"><p class="bubble mine">${c.esc(m.text)}</p>${reply(m)}</div>`).join('')
       || '<p class="bubble">Try: “Paid 500 cash for petrol”.</p>'}
     <button id="allok">Confirm all AI entries</button>
-    ${c.now().slice(11, 13) >= '18' && todays.length ? `<div class="card">Today: ${todays.length} entries, ${c.rs(todays.reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0))} spent.</div>` : ''}
+    ${c.now().slice(11, 13) >= '18' && todays.length ? `<div class="card" data-tone="vault">Today: ${todays.length} entries, <b class="tone-amt">${c.rs(todays.reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0))}</b> spent.</div>` : ''}
     <div class="chips">${chips.map((x) => `<button data-chip="${c.esc(x)}">${c.esc(x)}</button>`).join('')}</div>
     <datalist id="past">${chips.map((x) => `<option value="${c.esc(x)}">`).join('')}</datalist>
-    <div class="composer"><button id="add" aria-label="Manual entry" title="Manual entry">${icons.plus}</button>
+    <div class="composer idle"><button id="add" aria-label="Manual entry" title="Manual entry">${icons.plus}</button>
     <input id="text" list="past" placeholder="e.g. petrol 500 cash" aria-label="Type an entry"><button id="send">Send</button></div>`;
   screen.scrollTop = screen.scrollHeight;
 
   const $ = (id: string) => screen.querySelector<HTMLInputElement>('#' + id)!;
   const on = (sel: string, fn: (b: HTMLButtonElement) => unknown) =>
     screen.querySelectorAll<HTMLButtonElement>(sel).forEach((b) => (b.onclick = () => void fn(b)));
+  const composer = screen.querySelector<HTMLElement>('.composer')!;
+  const textInput = $('text');
+  const expandComposer = (focusInput = true) => {
+    composer.classList.remove('idle');
+    if (focusInput && document.activeElement !== textInput) textInput.focus();
+  };
+  const collapseComposer = () => {
+    if (!textInput.value.trim()) composer.classList.add('idle');
+  };
+  composer.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest('#add')) return;
+    if (composer.classList.contains('idle')) expandComposer(true);
+  });
+  textInput.addEventListener('focus', () => expandComposer(false));
+  composer.addEventListener('focusout', () => {
+    setTimeout(() => {
+      if (!composer.contains(document.activeElement)) collapseComposer();
+    }, 120);
+  });
   $('add').onclick = c.add;
   const fromAi = messages.filter((m) => m.status === 'pending' && m.ai)
     .map((m) => screen.querySelector<HTMLButtonElement>(`[data-ok="${m.id}"]`)).filter(Boolean);
@@ -259,8 +280,10 @@ export async function chat(screen: HTMLElement, c: Ctx) {
   $('text').onkeydown = (e) => { if (e.key === 'Enter') send(); };
   on('.chips [data-type]', (b) => {
     const set = b.closest('fieldset')!;
+    const cardEl = b.closest<HTMLElement>('[data-msg]');
     const type = b.dataset.type!;
     set.dataset.type = type;
+    if (cardEl) cardEl.dataset.tone = entryTone(type) || 'info';
     set.querySelector('.from')!.textContent = spentLabel[type];
     const list = set.querySelector<HTMLSelectElement>('.cat')!;
     const chosen = list.value;

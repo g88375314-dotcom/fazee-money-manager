@@ -98,7 +98,7 @@ export async function readPending(today: string): Promise<boolean> {
 
 export async function aiSettings(screen: HTMLElement, done: (t: string) => void) {
   const c = await config();
-  screen.insertAdjacentHTML('beforeend', `<details class="card"><summary><span>AI Assistant</span><small id="aistate">${c.on ? 'On' : 'Off'}</small></summary>
+  screen.insertAdjacentHTML('beforeend', `<details class="card" data-tone="info"><summary><span>AI Assistant</span><small id="aistate">${c.on ? 'On' : 'Off'}</small></summary>
     <small>When turned on, unclear notes and spending questions are parsed automatically using AI.</small>
     <label class="toggle-row">
       <span>Enable AI parsing</span>

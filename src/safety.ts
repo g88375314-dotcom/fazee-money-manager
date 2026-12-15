@@ -123,11 +123,11 @@ export async function unlock() {
 
 export async function safetySettings(screen: HTMLElement, toast: (t: string) => void, refresh: () => Promise<void>) {
   const lock = await getLock();
-  screen.insertAdjacentHTML('beforeend', `<details class="card"><summary>Excel export</summary>
+  screen.insertAdjacentHTML('beforeend', `<details class="card" data-tone="pos"><summary>Excel export</summary>
     <label>From<input type="date" id="xfrom"></label><label>To<input type="date" id="xto"></label>
     <small>Leave empty for everything. The range applies to Transactions and Monthly Summary.</small>
     <div class="actions"><button class="primary" id="excel">Export</button></div></details>
-    <details class="card"><summary>App lock (${lock ? 'on' : 'off'})</summary>
+    <details class="card" data-tone="warn"><summary>App lock (${lock ? 'on' : 'off'})</summary>
     ${lock ? '<div class="actions"><button id="nolock">Turn lock off</button></div>' : `<label>New PIN (4 or more digits)<input id="pin" type="password" inputmode="numeric"></label>
     ${Capacitor.isNativePlatform() ? '<label>Fingerprint<select id="finger"><option value="">No</option><option value="1">Yes</option></select></label>' : '<input type="hidden" id="finger" value="">'}
     <div class="actions"><button class="primary" id="setlock">Turn lock on</button></div>`}</details>`);

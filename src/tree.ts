@@ -37,9 +37,11 @@ export async function budgetTree(box: HTMLElement, c: Ctx) {
 
   const line = (key: string, name: string, used: number, limit: number, body: string, level: number) => {
     const percent = limit ? Math.round((used / limit) * 100) : 0;
-    return `<div class="budget level${level}"><button class="head" data-open="${key}" aria-expanded="${open.has(key)}">
+    const tone = level === 0 && limit ? (used > limit ? 'neg' : percent >= 80 ? 'warn' : 'pos') : '';
+    const meterCls = used > limit ? 'over' : percent >= 80 ? 'warn' : '';
+    return `<div class="budget level${level}" ${tone ? `data-tone="${tone}"` : ''}><button class="head" data-open="${key}" aria-expanded="${open.has(key)}">
       <span><b>${c.esc(name)} ${open.has(key) ? '▴' : '▾'}</b><small>${c.rs(limit)}</small></span>
-      <span class="meter ${used > limit ? 'over' : ''}"><i style="width:${Math.min(100, Math.max(0, percent))}%"></i>
+      <span class="meter ${meterCls}"><i style="width:${Math.min(100, Math.max(0, percent))}%"></i>
         <u style="left:${passed}%" title="Today"></u><em>${percent}%</em></span>
       <span class="figures"><span>Spent ${c.rs(used)}</span><span>${used > limit ? 'Over ' + c.rs(used - limit) : c.rs(limit - used) + ' left'}</span></span>
       </button>${open.has(key) ? body : ''}</div>`;
@@ -70,8 +72,8 @@ export async function budgetTree(box: HTMLElement, c: Ctx) {
 
   const upcomingTotal = upcoming.find((b) => !b.category_id)?.limit
     ?? upcoming.filter((b) => b.category_id).reduce((s, b) => s + b.limit, 0);
-  const upcomingCard = upcoming.length ? `<div class="card">
-    <div class="row"><span><h2>Upcoming budgets</h2><small>Total planned: <b>${c.rs(upcomingTotal)}</b></small></span></div>
+  const upcomingCard = upcoming.length ? `<div class="card" data-tone="info">
+    <div class="row"><span><h2>Upcoming budgets</h2><small>Total planned: <b class="tone-amt">${c.rs(upcomingTotal)}</b></small></span></div>
     ${upcoming.map((b) => `<div class="upcoming-item">
       <div class="upcoming-info">
         <b>${c.esc(b.name ?? 'Total budget')} · ${c.rs(b.limit)}</b>

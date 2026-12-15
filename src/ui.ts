@@ -20,3 +20,15 @@ export const uiPrompt = (m: string, value = '') => box(m, ['Cancel', 'Save'], va
 export const spentLabel: Record<string, string> = { expense: 'Spent from', fee: 'Paid from', income: 'Received in',
   refund: 'Refunded to', transfer: 'From', correction: 'Account', lend: 'Given from', receive: 'Received in',
   borrow: 'Received in', repay: 'Paid from' };
+export type Tone = 'pos' | 'neg' | 'warn' | 'info' | 'vault' | '';
+export const entryTone = (type: string): Tone =>
+  ['income', 'refund', 'receive'].includes(type) ? 'pos'
+    : ['expense', 'fee', 'borrow'].includes(type) ? 'neg'
+    : ['lend', 'repay'].includes(type) ? 'warn'
+    : type === 'transfer' ? 'info'
+    : '';
+export const accTone = (name: string, balance: number): Tone =>
+  balance < 0 ? 'neg'
+    : /emergency|saving|vault|reserve/i.test(name) ? 'vault'
+    : /bank|card|jazz|easypaisa|sadapay|nayapay|raast/i.test(name) ? 'info'
+    : 'pos';

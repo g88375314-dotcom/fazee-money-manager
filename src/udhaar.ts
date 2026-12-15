@@ -1,9 +1,8 @@
 import { Capacitor } from '@capacitor/core';
 import { icons } from './icons';
-import { uiSay, uiConfirm } from './ui';
+import { entryTone, spentLabel, uiConfirm, uiSay } from './ui';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { all, batch, run } from './db';
-import { spentLabel } from './ui';
 import { readUdhaar } from './lend';
 import { Item, takeDate } from './parser';
 
@@ -126,23 +125,24 @@ export async function udhaarScreen(screen: HTMLElement, c: Ctx) {
   });
   const accName = (id: number | null) => accs.find((a) => a.id === id)?.name ?? '';
   const actions = (r: any) => `<button class="icon-btn sm" data-edit="${r.id}" title="Edit" aria-label="Edit">${icons.pencil}</button>`;
-  screen.innerHTML = `<ul class="balances"><li><span>Owed to me</span><b>${c.rs(sum(1))}</b></li><li><span>I owe</span><b>${c.rs(sum(-1))}</b></li></ul>
+  screen.innerHTML = `<ul class="balances"><li data-tone="pos"><span>Owed to me</span><b class="tone-amt">${c.rs(sum(1))}</b></li><li data-tone="neg"><span>I owe</span><b class="tone-amt">${c.rs(sum(-1))}</b></li></ul>
     <details class="card"><summary>Add udhaar</summary>
       <label>What happened<select id="type">${Object.entries(UDHAAR).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
       <label>Person<input id="person"></label><label>Amount<input id="amount" inputmode="decimal"></label>
       <label><span id="accLabel">Given from</span><select id="acc">${options(accs, 1, c.esc)}<option value="0">Old udhaar (balances unchanged)</option></select></label>
       <div class="actions"><button class="primary" id="save">Save</button></div></details>
-    ${loans.filter((l) => l.left > 0).map((l) => `<div class="card"><div><b>${c.esc(l.name)}</b>
-      ${l.type === 'lend' ? 'owes me' : '· I owe'} <b>${c.rs(l.left)}</b><small>${day(l.date)} · originally ${c.rs(l.amount)}</small></div>
+    ${loans.filter((l) => l.left > 0).map((l) => `<div class="card" data-tone="${l.type === 'lend' ? 'pos' : 'neg'}"><div><b>${c.esc(l.name)}</b>
+      ${l.type === 'lend' ? 'owes me' : '· I owe'} <b class="tone-amt">${c.rs(l.left)}</b><small>${day(l.date)} · originally ${c.rs(l.amount)}</small></div>
       <div class="actions"><button class="primary" data-paid="${l.id}">${l.type === 'lend' ? 'Has paid' : 'I have paid'}</button>${actions(l)}</div></div>`).join('')}
-    <details class="card"><summary>Udhaar history</summary>
+    <details class="card" data-tone="info"><summary>Udhaar history</summary>
       ${loans.filter((l) => !l.left).map((l) => `<small>Settled: ${c.esc(l.name)} · ${c.rs(l.amount)} · ${day(l.date)}</small>`).join('')}
       ${rows.map((r) => {
         const via = accName(r.from_acc ?? r.to_acc);
-        return `<div class="row"><span>${day(r.date)} · <b>${c.esc(list.find((p) => p.id === r.person_id)?.name)}</b><small>${UDHAAR[r.type]} ${c.rs(r.amount)}${via ? ' · ' + c.esc(via) : ''}</small></span>
+        const tone = entryTone(r.type);
+        return `<div class="row" ${tone ? `data-tone="${tone}"` : ''}><span>${day(r.date)} · <b>${c.esc(list.find((p) => p.id === r.person_id)?.name)}</b><small><span class="${tone ? 'tone-amt' : ''}">${UDHAAR[r.type]} ${c.rs(r.amount)}</span>${via ? ' · ' + c.esc(via) : ''}</small></span>
         <div class="actions">${actions(r)}</div></div>`;
       }).join('') || '<small>No udhaar entries yet.</small>'}</details>
-    <details class="card"><summary>Due dates</summary>${list.filter((p) => p.net).map((p) =>
+    <details class="card" data-tone="warn"><summary>Due dates</summary>${list.filter((p) => p.net).map((p) =>
       `<label>${c.esc(p.name)}<input type="date" data-due="${p.id}" value="${p.due ?? ''}"></label>`).join('')}</details>`;
 
   const value = (id: string) => screen.querySelector<HTMLInputElement>('#' + id)!.value.trim();

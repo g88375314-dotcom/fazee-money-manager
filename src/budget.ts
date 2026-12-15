@@ -96,14 +96,14 @@ export async function budgetScreen(screen: HTMLElement, c: Ctx) {
   const given = live.filter((b) => b.category_id).reduce((s, b) => s + b.limit, 0);
   screen.innerHTML = `
     <div id="tree"></div>
-    <details class="card"><summary>Recurring payments</summary>
+    <details class="card" data-tone="warn"><summary>Recurring payments</summary>
       ${recurring.map((r) => `<div class="row"><span><b>${c.esc(r.name)}</b> · ${c.rs(r.amount)}<small>Next: ${r.next}</small></span>
         <div class="actions"><button class="icon-btn danger" data-stop="${r.id}" title="Remove" aria-label="Remove ${c.esc(r.name)}">${icons.trash}</button></div></div>`).join('')}
       <label>Name<input id="rname"></label>${field('ramount', 'Amount')}${field('rnext', 'Next due date', 'date')}
       <label>Category<select id="rcat">${options}</select></label>
       <label>Account<select id="racc">${accs.map((a) => `<option value="${a.id}">${c.esc(a.name)}</option>`).join('')}</select></label>
       <div class="actions"><button class="primary" id="addRecurring">Save payment</button></div></details>
-    <details class="card"><summary>Savings goals</summary>
+    <details class="card" data-tone="vault"><summary>Savings goals</summary>
       ${goals.map((g) => {
         const saved = g.name.toLowerCase() === 'emergency fund' ? fund : g.saved;
         return `<div class="goal-item"><small>${c.esc(g.name)}: ${c.rs(saved)} of ${c.rs(g.target)}</small><progress max="${g.target}" value="${Math.max(0, saved)}"></progress></div>`;

@@ -29,11 +29,11 @@ export async function accountSheet(id: number, c: Fmt) {
   const view = document.createElement('div');
   view.className = 'overlay top';
   view.innerHTML = `<h2>${c.esc(a.name)}: ${c.rs(a.balance)}</h2>
-    <ul class="balances"><li>In this month<b>${c.rs(total(month.filter((r) => r.to_acc === id)))}</b></li>
-    <li>Out this month<b>${c.rs(total(month.filter((r) => r.from_acc === id)))}</b></li>
-    <li>Biggest expense<b>${c.rs(Math.max(0, ...spends.map((r) => r.amount)))}</b></li></ul>
+    <ul class="balances"><li data-tone="pos">In this month<b class="tone-amt">${c.rs(total(month.filter((r) => r.to_acc === id)))}</b></li>
+    <li data-tone="neg">Out this month<b class="tone-amt">${c.rs(total(month.filter((r) => r.from_acc === id)))}</b></li>
+    <li data-tone="warn">Biggest expense<b class="tone-amt">${c.rs(Math.max(0, ...spends.map((r) => r.amount)))}</b></li></ul>
     <div class="actions"><button class="primary edit">${icons.pencil} Edit amount</button><button class="close">Close</button></div>
-    ${rows.slice(0, 100).map((r) => `<div class="card"><b>${r.to_acc === id ? '+' : '−'}${c.rs(r.amount)}</b> ${r.type}
+    ${rows.slice(0, 100).map((r) => `<div class="card" data-tone="${r.to_acc === id ? 'pos' : 'neg'}"><b class="tone-amt">${r.to_acc === id ? '+' : '−'}${c.rs(r.amount)}</b> ${r.type}
       ${c.esc(r.person ?? r.category ?? '')}<small>${r.date.replace('T', ' ')} ${c.esc(r.comment)}</small></div>`).join('') || '<p>No history yet.</p>'}`;
   view.querySelector<HTMLButtonElement>('.close')!.onclick = () => view.remove();
   view.querySelector<HTMLButtonElement>('.edit')!.onclick = async () => { view.remove(); await editBalance(id, c); };
