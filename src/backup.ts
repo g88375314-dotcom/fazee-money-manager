@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { uiConfirm } from './ui';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -23,11 +24,22 @@ const tables: Record<string, string[]> = {
 export async function backup() {
   const data: Record<string, unknown> = { app: 'fazee', version: 1 };
   for (const t of Object.keys(tables)) data[t] = await all(`SELECT * FROM ${t}`);
-  const { uri } = await Filesystem.writeFile({
-    path: `fazee-backup-${new Date().toISOString().slice(0, 10)}.json`,
-    data: JSON.stringify(data), directory: Directory.Cache, encoding: Encoding.UTF8,
-  });
-  await Share.share({ title: 'Fazee backup', files: [uri] });
+  const filename = `fazee-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  const json = JSON.stringify(data);
+  if (Capacitor.isNativePlatform()) {
+    const { uri } = await Filesystem.writeFile({
+      path: filename,
+      data: json, directory: Directory.Cache, encoding: Encoding.UTF8,
+    });
+    await Share.share({ title: 'Fazee backup', files: [uri] });
+  } else {
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
   await run("INSERT OR REPLACE INTO settings VALUES('last_backup',?)", [String(Date.now())]);
 }
 

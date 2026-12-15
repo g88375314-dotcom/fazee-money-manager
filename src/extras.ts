@@ -1,4 +1,6 @@
+import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
+import { icons } from './icons';
 import { all, run } from './db';
 import { uiConfirm, uiPrompt, uiSay } from './ui';
 
@@ -30,7 +32,7 @@ export async function accountSheet(id: number, c: Fmt) {
     <ul class="balances"><li>In this month<b>${c.rs(total(month.filter((r) => r.to_acc === id)))}</b></li>
     <li>Out this month<b>${c.rs(total(month.filter((r) => r.from_acc === id)))}</b></li>
     <li>Biggest expense<b>${c.rs(Math.max(0, ...spends.map((r) => r.amount)))}</b></li></ul>
-    <button class="edit">Edit amount</button><button class="close">Close</button>
+    <div class="actions"><button class="primary edit">${icons.pencil} Edit amount</button><button class="close">Close</button></div>
     ${rows.slice(0, 100).map((r) => `<div class="card"><b>${r.to_acc === id ? '+' : '−'}${c.rs(r.amount)}</b> ${r.type}
       ${c.esc(r.person ?? r.category ?? '')}<small>${r.date.replace('T', ' ')} ${c.esc(r.comment)}</small></div>`).join('') || '<p>No history yet.</p>'}`;
   view.querySelector<HTMLButtonElement>('.close')!.onclick = () => view.remove();
@@ -41,9 +43,10 @@ export async function accountSheet(id: number, c: Fmt) {
 export async function notesScreen(screen: HTMLElement, c: Fmt) {
   const notes = await all('SELECT * FROM notes ORDER BY id DESC');
   screen.innerHTML = `<textarea id="note" rows="4" placeholder="Write something to see later"></textarea>
-    <button class="primary" id="add">Save note</button>
-    ${notes.map((n) => `<div class="card"><p>${c.esc(n.text)}</p><small>${n.updated.replace('T', ' ')}</small>
-      <button data-edit="${n.id}">Edit</button><button data-del="${n.id}">Delete</button></div>`).join('')}`;
+    <div class="actions"><button class="primary" id="add">Save note</button></div>
+    ${notes.map((n) => `<div class="card"><p>${c.esc(n.text)}</p>
+      <div class="row"><span><small>${n.updated.replace('T', ' ')}</small></span>
+      <button class="icon-btn sm" data-edit="${n.id}" title="Edit note" aria-label="Edit note">${icons.pencil}</button></div></div>`).join('')}`;
   const area = screen.querySelector('textarea')!;
   area.value = localStorage.getItem('note') ?? '';
   area.oninput = () => localStorage.setItem('note', area.value);
@@ -53,15 +56,29 @@ export async function notesScreen(screen: HTMLElement, c: Fmt) {
     localStorage.removeItem('note');
     await c.refresh();
   };
-  screen.querySelectorAll<HTMLButtonElement>('[data-edit],[data-del]').forEach((b) => (b.onclick = async () => {
-    const n = notes.find((x) => x.id === Number(b.dataset.edit ?? b.dataset.del));
-    if (b.dataset.del) {
-      if (await uiConfirm('Delete this note?')) await run('DELETE FROM notes WHERE id=?', [n.id]);
-    } else {
-      const text = (await uiPrompt('Edit note', n.text))?.trim();
-      if (text) await run('UPDATE notes SET text=?, updated=? WHERE id=?', [text, c.now(), n.id]);
-    }
-    await c.refresh();
+  screen.querySelectorAll<HTMLButtonElement>('[data-edit]').forEach((b) => (b.onclick = () => {
+    const n = notes.find((x) => x.id === Number(b.dataset.edit));
+    if (!n) return;
+    const view = document.createElement('div');
+    view.className = 'overlay';
+    view.innerHTML = `<h2>Edit note</h2><label>Note<textarea name="text" rows="5">${c.esc(n.text)}</textarea></label>
+      <div class="actions"><button class="primary ok">Save</button><button class="no">Cancel</button>
+      <button class="drop danger">${icons.trash} Delete</button></div>`;
+    view.querySelector<HTMLButtonElement>('.no')!.onclick = () => view.remove();
+    view.querySelector<HTMLButtonElement>('.ok')!.onclick = async () => {
+      const text = view.querySelector<HTMLTextAreaElement>('textarea')!.value.trim();
+      if (!text) return;
+      await run('UPDATE notes SET text=?, updated=? WHERE id=?', [text, c.now(), n.id]);
+      view.remove();
+      await c.refresh();
+    };
+    view.querySelector<HTMLButtonElement>('.drop')!.onclick = async () => {
+      if (!(await uiConfirm('Delete this note?'))) return;
+      await run('DELETE FROM notes WHERE id=?', [n.id]);
+      view.remove();
+      await c.refresh();
+    };
+    document.body.append(view);
   }));
 }
 
@@ -69,8 +86,9 @@ export async function dictionary(screen: HTMLElement, c: Fmt) {
   const words = await all('SELECT * FROM dictionary ORDER BY word');
   screen.insertAdjacentHTML('afterbegin', `<details class="card"><summary>My dictionary</summary>
     <label>My word<input id="dword" placeholder="e.g. tel"></label><label>It means<input id="dmean" placeholder="e.g. petrol"></label>
-    <button class="primary" id="dadd">Add word</button>
-    ${words.map((w) => `<small>${c.esc(w.word)} = ${c.esc(w.meaning)} <button data-word="${c.esc(w.word)}">Remove</button></small>`).join('')}</details>`);
+    <div class="actions"><button class="primary" id="dadd">Add word</button></div>
+    ${words.map((w) => `<div class="row"><span><b>${c.esc(w.word)}</b> = ${c.esc(w.meaning)}</span>
+      <button class="icon-btn danger" data-word="${c.esc(w.word)}" title="Remove" aria-label="Remove">${icons.trash}</button></div>`).join('')}</details>`);
   const value = (id: string) => screen.querySelector<HTMLInputElement>('#' + id)!.value.trim().toLowerCase();
   screen.querySelector<HTMLButtonElement>('#dadd')!.onclick = async () => {
     if (!value('dword') || !value('dmean')) return uiSay('Fill in both boxes.');
@@ -85,6 +103,7 @@ export async function dictionary(screen: HTMLElement, c: Fmt) {
 
 // Back closes a popup, then returns to Chat, then needs a second press to exit.
 export function backButton(atHome: () => boolean, goHome: () => void, toast: (t: string) => void) {
+  if (!Capacitor.isNativePlatform()) return;
   let last = 0;
   App.addListener('backButton', () => {
     if (document.getElementById('lock')) return App.exitApp();

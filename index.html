@@ -4,11 +4,21 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Fazee Money Manager</title>
+<meta name="description" content="Personal expense, udhaar, and budget manager with natural-language entry.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
-<header><h1 id="title">Chat</h1></header>
+<header>
+  <div class="header-top">
+    <h1 id="title">Fazee</h1>
+    <button id="budgetRing" class="budget-ring" hidden aria-label="Budget spending overview"></button>
+  </div>
+  <div id="accStrip" class="acc-strip" hidden></div>
+</header>
 <main id="screen"><p class="empty">Loading…</p></main>
-<nav id="tabs"></nav>
+<nav id="tabs" aria-label="Primary"></nav>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

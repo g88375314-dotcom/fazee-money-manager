@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { uiSay, uiConfirm } from './ui';
 import * as XLSX from 'xlsx';
 import { Directory, Filesystem } from '@capacitor/filesystem';
@@ -63,11 +64,16 @@ export async function exportExcel(from: string, to: string) {
     SUM(CASE WHEN type='income' THEN amount ELSE 0 END)/100.0 AS Income,
     SUM(CASE WHEN type IN('expense','fee') THEN amount WHEN type='refund' THEN -amount ELSE 0 END)/100.0 AS Spent
     FROM transactions WHERE deleted=0 AND date BETWEEN ? AND ? GROUP BY 1`, range));
-  const { uri } = await Filesystem.writeFile({
-    path: `fazee-${new Date().toISOString().slice(0, 10)}.xlsx`,
-    data: XLSX.write(book, { type: 'base64', bookType: 'xlsx' }), directory: Directory.Cache,
-  });
-  await Share.share({ title: 'Fazee Excel export', files: [uri] });
+  const filename = `fazee-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  if (Capacitor.isNativePlatform()) {
+    const { uri } = await Filesystem.writeFile({
+      path: filename,
+      data: XLSX.write(book, { type: 'base64', bookType: 'xlsx' }), directory: Directory.Cache,
+    });
+    await Share.share({ title: 'Fazee Excel export', files: [uri] });
+  } else {
+    XLSX.writeFile(book, filename);
+  }
 }
 
 export async function backupDue() {
@@ -106,9 +112,11 @@ export async function unlock() {
       input.value = '';
       if (++fails >= 5) { ok.disabled = true; setTimeout(() => (ok.disabled = false), 30000); }
     };
-    if (finger) {
+    if (finger && Capacitor.isNativePlatform()) {
       finger.onclick = () => BiometricAuth.authenticate({ reason: 'Unlock Fazee', cancelTitle: 'Use PIN' }).then(done, () => {});
       finger.click();
+    } else if (finger) {
+      finger.remove();
     }
   });
 }
@@ -118,11 +126,11 @@ export async function safetySettings(screen: HTMLElement, toast: (t: string) => 
   screen.insertAdjacentHTML('beforeend', `<details class="card"><summary>Excel export</summary>
     <label>From<input type="date" id="xfrom"></label><label>To<input type="date" id="xto"></label>
     <small>Leave empty for everything. The range applies to Transactions and Monthly Summary.</small>
-    <button class="primary" id="excel">Export</button></details>
+    <div class="actions"><button class="primary" id="excel">Export</button></div></details>
     <details class="card"><summary>App lock (${lock ? 'on' : 'off'})</summary>
-    ${lock ? '<button id="nolock">Turn lock off</button>' : `<label>New PIN (4 or more digits)<input id="pin" type="password" inputmode="numeric"></label>
-    <label>Fingerprint<select id="finger"><option value="">No</option><option value="1">Yes</option></select></label>
-    <button class="primary" id="setlock">Turn lock on</button>`}</details>`);
+    ${lock ? '<div class="actions"><button id="nolock">Turn lock off</button></div>' : `<label>New PIN (4 or more digits)<input id="pin" type="password" inputmode="numeric"></label>
+    ${Capacitor.isNativePlatform() ? '<label>Fingerprint<select id="finger"><option value="">No</option><option value="1">Yes</option></select></label>' : '<input type="hidden" id="finger" value="">'}
+    <div class="actions"><button class="primary" id="setlock">Turn lock on</button></div>`}</details>`);
   const el = (id: string) => screen.querySelector<HTMLInputElement>('#' + id)!;
   el('excel').onclick = () => exportExcel(el('xfrom').value, el('xto').value).catch((e) => toast('Export not shared: ' + e.message));
   if (lock) {

@@ -1,4 +1,5 @@
 import { uiSay } from './ui';
+import { icons } from './icons';
 import { all, batch, run } from './db';
 import { status } from './budget';
 import { takeDate } from './parser';
@@ -35,10 +36,10 @@ export async function detect(text: string, now: string): Promise<any> {
 export async function card(m: any, f: Fmt, balances: any[], now: string) {
   const d = JSON.parse(m.ai);
   const done = m.status === 'applied';
-  const wrap = (body: string, button = '') => `<div class="card">${body}<br>${button && !done
+  const wrap = (body: string, button = '') => `<div class="card">${body}<div class="actions">${button && !done
     ? `<button class="primary" data-run="${m.id}">${button}</button>` : ''}
-    ${done && (d.kind === 'change' || d.kind === 'delete') ? `<button data-revert="${m.id}">Undo</button>` : ''}
-    <button data-drop="${m.id}">Dismiss</button></div>`;
+    ${done && (d.kind === 'change' || d.kind === 'delete') ? `<button class="icon-btn" data-revert="${m.id}" title="Undo" aria-label="Undo">${icons.undo}</button>` : ''}
+    <button data-drop="${m.id}">Dismiss</button></div></div>`;
   if (d.kind === 'change' || d.kind === 'delete') {
     if (!d.old) return wrap('There is no entry to change.');
     const what = `${d.old.type} of ${f.rs(d.old.amount)}${d.old.comment ? ' (' + f.esc(d.old.comment) + ')' : ''}`;

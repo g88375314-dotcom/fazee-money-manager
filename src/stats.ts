@@ -86,17 +86,17 @@ export async function statsScreen(screen: HTMLElement, c: Ctx) {
   const todays = rows.filter((r) => isSpend(r) && r.date.startsWith(today));
 
   screen.innerHTML = `
-    <details class="card"><summary>Today: <b>${c.rs(sum(todays))}</b></summary>
+    <details class="card"><summary><span>Today: <b>${c.rs(sum(todays))}</b></span></summary>
       ${list(todays)}<small>${budgets.length ? 'Safe to spend today: ' + c.rs(safe) : 'No active budget.'}</small></details>
     <label>Month<input type="month" id="month" value="${month}"></label>
-    <ul class="balances"><li>Income<b>${c.rs(income)}</b></li><li>Spent<b>${c.rs(spent)}</b></li><li>Saved<b>${c.rs(income - spent)}</b></li></ul>
+    <ul class="balances"><li><span>Income</span><b>${c.rs(income)}</b></li><li><span>Spent</span><b>${c.rs(spent)}</b></li><li><span>Saved</span><b>${c.rs(income - spent)}</b></li></ul>
     <p>${enough ? `Last month by this day: ${c.rs(sum(previous))}.` : 'Not enough data yet to compare with last month.'}</p>
-    <h2>Suggestions</h2>${shown.map(([id, text]) => `<div class="card">${c.esc(text)}<br>
-      <button data-tip="${c.esc(id)}">Dismiss</button></div>`).join('') || '<p>Nothing to suggest right now.</p>'}
+    <h2>Suggestions</h2>${shown.map(([id, text]) => `<div class="card"><p>${c.esc(text)}</p>
+      <div class="actions"><button data-tip="${c.esc(id)}">Dismiss</button></div></div>`).join('') || '<p class="muted-note">Nothing to suggest right now.</p>'}
     <h2>Categories</h2>${total ? `<div class="donut" style="background:conic-gradient(${gradient})"></div>
-      ${slices.map((s, i) => `<details class="card"><summary><span style="color:${COLORS[i % 8]}">●</span>
-        ${c.esc(s.n)}: ${c.rs(s.v)}</summary>${list(spends.filter((r) => r.category === s.n))}</details>`).join('')}`
-      : '<p>No spending this month.</p>'}
+      ${slices.map((s, i) => `<details class="card"><summary><span><span style="color:${COLORS[i % 8]}">●</span>
+        ${c.esc(s.n)}: ${c.rs(s.v)}</span></summary>${list(spends.filter((r) => r.category === s.n))}</details>`).join('')}`
+      : '<p class="muted-note">No spending this month.</p>'}
     ${month === today.slice(0, 7) && budgets.length ? `<h2>Budget vs actual</h2>${budgets.map((b) =>
       `<small>${c.esc(b.name ?? 'Overall')}: ${c.rs(b.used)} of ${c.rs(b.limit)}<progress max="${b.limit}" value="${b.used}"></progress></small>`).join('')}` : ''}
     <h2>${year}</h2><div class="bars" ${used.length ? '' : 'hidden'}>${months.map((x) =>
@@ -104,13 +104,13 @@ export async function statsScreen(screen: HTMLElement, c: Ctx) {
     <p>${used.length ? `Highest: ${used[0].m} (${c.rs(used[0].v)}). Lowest: ${used.at(-1)!.m} (${c.rs(used.at(-1)!.v)}).` : 'No spending this year.'}</p>
     <h2>Balances, last 6 months</h2><svg viewBox="0 0 300 120" width="100%">${lines.map((l, i) =>
       `<polyline fill="none" stroke="${COLORS[i % 8]}" stroke-width="3" stroke-dasharray="${['0', '8 5', '2 4'][i % 3]}" points="${l.map((v, x) =>
-        `${x * 58 + 5},${115 - ((v - low) / (high - low)) * 110}`).join(' ')}"/>`).join('')}</svg>
+        `${x * 58 + 5},${115 - ((v - low) / Math.max(1, high - low)) * 110}`).join(' ')}"/>`).join('')}</svg>
     <p>${accounts.map((a, i) => `<span style="color:${COLORS[i % 8]}">●</span> ${c.esc(a.name)} ${c.rs(lines[i][5])}`).join(' ')}</p>
     <h2>Udhaar</h2><p>Owed to me ${c.rs(persons.reduce((s, p) => s + Math.max(0, p.net), 0))}.
       I owe ${c.rs(persons.reduce((s, p) => s + Math.max(0, -p.net), 0))}.</p>`;
 
   const input = screen.querySelector<HTMLInputElement>('#month')!;
-  input.onchange = () => { month = input.value; c.refresh(); };
+  input.onchange = () => { if (input.value) { month = input.value; c.refresh(); } };
   screen.querySelectorAll<HTMLButtonElement>('[data-month]').forEach((b) => (b.onclick = () => {
     month = b.dataset.month!;
     c.refresh();

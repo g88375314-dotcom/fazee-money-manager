@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+import { icons } from './icons';
 import { uiSay, uiConfirm } from './ui';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { all, batch, run } from './db';
@@ -12,8 +14,8 @@ const paisa = (s: string) => Math.round(parseFloat(s.replace(/,/g, '')) * (/k$/i
 
 export async function parseUdhaar(message: string, created: string): Promise<Item[] | null> {
   const [text, date] = takeDate(message, created);
-  const custom = await all('SELECT id, name FROM accounts WHERE id>3 AND COALESCE(hidden,0)=0');
-  const own = custom.find((a) => text.toLowerCase().includes(a.name.toLowerCase()));
+  const accRows = await all('SELECT id, name FROM accounts WHERE COALESCE(hidden,0)=0 ORDER BY LENGTH(name) DESC');
+  const own = accRows.find((a) => text.toLowerCase().includes(a.name.toLowerCase()));
   const acc: number = own?.id ?? (/\b(cash|naqd)\b/i.test(text) ? 2 : /\bemergency\b/i.test(text) ? 3 : 1);
   const clean = text.replace(/\b(rs|cash|bank|naqd)\b\.?/gi, '').replace(/\s+/g, ' ').trim();
   const item = (type: string, amount: number, person: string, comment = ''): Item =>
@@ -26,7 +28,7 @@ export async function parseUdhaar(message: string, created: string): Promise<Ite
     if (share >= total) return null;
     return [{ ...item('expense', total - share, '', split[1]), person: undefined }, item('lend', share, split[3])];
   }
-  const found = readUdhaar(text, custom.map((a) => a.name));
+  const found = readUdhaar(text, accRows.map((a) => a.name));
   return found ? [item(found.type, found.amount, found.person)] : null;
 }
 
@@ -41,6 +43,7 @@ export const people = () => all(`SELECT p.id, p.name, p.due, COALESCE(SUM(CASE W
   FROM people p LEFT JOIN transactions t ON t.person_id=p.id AND t.deleted=0 GROUP BY p.id ORDER BY p.name`);
 
 async function remind(id: number, name: string, due: string) {
+  if (!Capacitor.isNativePlatform()) return;
   await LocalNotifications.cancel({ notifications: [{ id }] });
   const at = new Date(due + 'T09:00');
   if (!due || at < new Date()) return;
@@ -55,7 +58,7 @@ const accounts = () => all('SELECT id, name FROM accounts WHERE COALESCE(hidden,
 export function sheet(html: string) {
   const view = document.createElement('div');
   view.className = 'overlay';
-  view.innerHTML = html + '<button class="ok">Save</button><button class="no">Cancel</button>';
+  view.innerHTML = html + '<div class="actions"><button class="primary ok">Save</button><button class="no">Cancel</button></div>';
   view.querySelector<HTMLButtonElement>('.no')!.onclick = () => view.remove();
   document.body.append(view);
   return view;
@@ -65,12 +68,13 @@ const options = (rows: any[], chosen: number, esc: (s: unknown) => string) =>
 
 // Edits udhaar and correction entries.
 export async function editEntry(r: any, c: Pick<Ctx, 'esc' | 'refresh'>) {
-  const incoming = r.from_acc == null;
+  const incoming = r.type === 'receive' || r.type === 'borrow';
   const person = (await all('SELECT name FROM people WHERE id=?', [r.person_id]))[0]?.name;
   const view = sheet(`<h2>Edit entry</h2><label>Amount<input name="amount" inputmode="decimal" value="${r.amount / 100}"></label>
     ${person !== undefined ? `<label>Person<input name="person" value="${c.esc(person)}"></label>` : ''}
     ${r.from_acc || r.to_acc ? `<label>Account<select name="acc">${options(await accounts(), r.from_acc ?? r.to_acc, c.esc)}</select></label>` : ''}
-    <label>Date<input name="date" type="datetime-local" value="${r.date}"></label>`);
+    <label>Date<input name="date" type="datetime-local" value="${r.date}"></label>
+    <div class="actions"><button class="drop danger">${icons.trash} Delete entry</button></div>`);
   const get = (n: string) => view.querySelector<HTMLInputElement>(`[name=${n}]`)?.value.trim();
   view.querySelector<HTMLButtonElement>('.ok')!.onclick = async () => {
     const amount = Math.round(Number(get('amount')!.replace(/,/g, '')) * 100);
@@ -81,6 +85,16 @@ export async function editEntry(r: any, c: Pick<Ctx, 'esc' | 'refresh'>) {
     await run(`UPDATE transactions SET amount=?, date=?, from_acc=?, to_acc=?,
       person_id=(SELECT id FROM people WHERE name=?) WHERE id=?`,
       [amount, get('date'), incoming ? null : acc, incoming ? acc : null, name ?? null, r.id]);
+    view.remove();
+    await c.refresh();
+  };
+  view.querySelector<HTMLButtonElement>('.drop')!.onclick = async () => {
+    if (!await uiConfirm('Delete this entry?')) return;
+    await run('UPDATE transactions SET deleted=1 WHERE id=?', [r.id]);
+    if (r.message_id) {
+      const rest = await all('SELECT 1 FROM transactions WHERE message_id=? AND deleted=0 LIMIT 1', [r.message_id]);
+      if (!rest.length) await run("UPDATE messages SET status='dismissed' WHERE id=?", [r.message_id]);
+    }
     view.remove();
     await c.refresh();
   };
@@ -110,20 +124,24 @@ export async function udhaarScreen(screen: HTMLElement, c: Ctx) {
     const mine = rows.filter((r) => r.person_id === p.id);
     return [...open(mine, 'lend', 'receive'), ...open(mine, 'borrow', 'repay')].map((l) => ({ ...l, name: p.name }));
   });
-  const actions = (r: any) => `<button data-edit="${r.id}">Edit</button><button data-del="${r.id}">Delete</button>`;
-  screen.innerHTML = `<ul class="balances"><li>Owed to me<b>${c.rs(sum(1))}</b></li><li>I owe<b>${c.rs(sum(-1))}</b></li></ul>
+  const accName = (id: number | null) => accs.find((a) => a.id === id)?.name ?? '';
+  const actions = (r: any) => `<button class="icon-btn sm" data-edit="${r.id}" title="Edit" aria-label="Edit">${icons.pencil}</button>`;
+  screen.innerHTML = `<ul class="balances"><li><span>Owed to me</span><b>${c.rs(sum(1))}</b></li><li><span>I owe</span><b>${c.rs(sum(-1))}</b></li></ul>
     <details class="card"><summary>Add udhaar</summary>
       <label>What happened<select id="type">${Object.entries(UDHAAR).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
       <label>Person<input id="person"></label><label>Amount<input id="amount" inputmode="decimal"></label>
       <label><span id="accLabel">Given from</span><select id="acc">${options(accs, 1, c.esc)}<option value="0">Old udhaar (balances unchanged)</option></select></label>
-      <button class="primary" id="save">Save</button></details>
-    ${loans.filter((l) => l.left > 0).map((l) => `<div class="card"><b>${c.esc(l.name)}</b>
-      ${l.type === 'lend' ? 'owes me' : ': I owe'} <b>${c.rs(l.left)}</b><small>${day(l.date)}, originally ${c.rs(l.amount)}</small>
-      <button class="primary" data-paid="${l.id}">${l.type === 'lend' ? 'Has paid' : 'I have paid'}</button>${actions(l)}</div>`).join('')}
+      <div class="actions"><button class="primary" id="save">Save</button></div></details>
+    ${loans.filter((l) => l.left > 0).map((l) => `<div class="card"><div><b>${c.esc(l.name)}</b>
+      ${l.type === 'lend' ? 'owes me' : '· I owe'} <b>${c.rs(l.left)}</b><small>${day(l.date)} · originally ${c.rs(l.amount)}</small></div>
+      <div class="actions"><button class="primary" data-paid="${l.id}">${l.type === 'lend' ? 'Has paid' : 'I have paid'}</button>${actions(l)}</div></div>`).join('')}
     <details class="card"><summary>Udhaar history</summary>
-      ${loans.filter((l) => !l.left).map((l) => `<small>Settled: ${c.esc(l.name)}, ${c.rs(l.amount)}, ${day(l.date)}</small>`).join('')}
-      ${rows.map((r) => `<small>${day(r.date)} ${c.esc(list.find((p) => p.id === r.person_id)?.name)}: ${UDHAAR[r.type]} ${c.rs(r.amount)}
-        ${actions(r)}</small>`).join('')}</details>
+      ${loans.filter((l) => !l.left).map((l) => `<small>Settled: ${c.esc(l.name)} · ${c.rs(l.amount)} · ${day(l.date)}</small>`).join('')}
+      ${rows.map((r) => {
+        const via = accName(r.from_acc ?? r.to_acc);
+        return `<div class="row"><span>${day(r.date)} · <b>${c.esc(list.find((p) => p.id === r.person_id)?.name)}</b><small>${UDHAAR[r.type]} ${c.rs(r.amount)}${via ? ' · ' + c.esc(via) : ''}</small></span>
+        <div class="actions">${actions(r)}</div></div>`;
+      }).join('') || '<small>No udhaar entries yet.</small>'}</details>
     <details class="card"><summary>Due dates</summary>${list.filter((p) => p.net).map((p) =>
       `<label>${c.esc(p.name)}<input type="date" data-due="${p.id}" value="${p.due ?? ''}"></label>`).join('')}</details>`;
 
@@ -163,7 +181,12 @@ export async function udhaarScreen(screen: HTMLElement, c: Ctx) {
   on('[data-edit]', (b) => editEntry(rows.find((r) => r.id === Number(b.dataset.edit)), c));
   on('[data-del]', async (b) => {
     if (!await uiConfirm('Delete this entry? Linked payments are kept.')) return;
+    const row = rows.find((r) => r.id === Number(b.dataset.del));
     await run('UPDATE transactions SET deleted=1 WHERE id=?', [b.dataset.del]);
+    if (row?.message_id) {
+      const rest = await all('SELECT 1 FROM transactions WHERE message_id=? AND deleted=0 LIMIT 1', [row.message_id]);
+      if (!rest.length) await run("UPDATE messages SET status='dismissed' WHERE id=?", [row.message_id]);
+    }
     await c.refresh();
   });
   screen.querySelectorAll<HTMLInputElement>('[data-due]').forEach((i) => (i.onchange = async () => {

@@ -30,7 +30,8 @@ export function takeDate(text: string, created: string): [string, string] {
 }
 
 let custom: { id: number; name: string }[] = [];
-export const setAccounts = (rows: { id: number; name: string }[]) => (custom = rows.filter((a) => a.id > 3));
+export const setAccounts = (rows: { id: number; name: string }[]) =>
+  (custom = [...rows].sort((a, b) => b.name.length - a.name.length));
 
 export function parse(message: string, created: string, learned: Record<string, string>, names: string[]): Result {
   if (/\b(udhaa?r|qarz|loan|lent|lend|borrow\w*|returned|gave\b.*\bto)\b/i.test(message))

@@ -14,5 +14,7 @@ test('udhaar sentences', () => {
   check('Ahmed returned 500', 'receive', 'Ahmed');
   check('borrowed 5000 from Ali', 'borrow', 'Ali');
   check('returned 500 to Ali', 'repay', 'Ali');
+  check('i gave 8000 to simra khan form emergency funds', 'lend', 'Simra Khan');
+  check('i gave 8000 to simra khan from bank account', 'lend', 'Simra Khan');
   assert.equal(readUdhaar('petrol ke 500 diye'), null);
 });

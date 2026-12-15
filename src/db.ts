@@ -1,6 +1,10 @@
+import { Capacitor } from '@capacitor/core';
 import { CapacitorSQLite, SQLiteConnection, SQLiteDBConnection } from '@capacitor-community/sqlite';
+import initSqlJs, { Database, SqlValue } from 'sql.js';
+import wasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
 
 let db: SQLiteDBConnection;
+let webDb: Database | null = null;
 
 // Add new migrations at the END; never edit an old one.
 const migrations = [`
@@ -43,19 +47,122 @@ INSERT OR IGNORE INTO categories(name,kind) VALUES('Gift','income'),('Business',
 ALTER TABLE categories ADD COLUMN parent INTEGER;
 `];
 
-export async function openDb() {
-  db = await new SQLiteConnection(CapacitorSQLite).createConnection('fazee', false, 'no-encryption', 1, false);
-  await db.open();
-  await db.execute('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);');
-  for (let v = Number(await setting('schema') ?? 0); v < migrations.length; v++) {
-    await db.execute(`${migrations[v]} INSERT OR REPLACE INTO settings VALUES('schema','${v + 1}');`);
+const IDB_NAME = 'fazee-web-db';
+const IDB_STORE = 'sqlite';
+const IDB_KEY = 'fazee';
+
+function openIdb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+        req.result.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function loadWebDbBytes(): Promise<Uint8Array | null> {
+  try {
+    const idb = await openIdb();
+    return await new Promise((resolve) => {
+      const tx = idb.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
+      req.onsuccess = () => resolve(req.result instanceof Uint8Array ? req.result : null);
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
   }
 }
+
+async function saveWebDb() {
+  if (!webDb) return;
+  try {
+    const bytes = webDb.export();
+    const idb = await openIdb();
+    await new Promise<void>((resolve) => {
+      const tx = idb.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(bytes, IDB_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // Ignore storage quota/availability errors in restricted contexts.
+  }
+}
+
+const clean = (values: unknown[]): SqlValue[] =>
+  values.map((v) => (v === undefined ? null : (v as SqlValue)));
+
+export async function openDb() {
+  if (Capacitor.isNativePlatform()) {
+    db = await new SQLiteConnection(CapacitorSQLite).createConnection('fazee', false, 'no-encryption', 1, false);
+    await db.open();
+    await db.execute('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);');
+    for (let v = Number(await setting('schema') ?? 0); v < migrations.length; v++) {
+      await db.execute(`${migrations[v]} INSERT OR REPLACE INTO settings VALUES('schema','${v + 1}');`);
+    }
+    return;
+  }
+
+  const SQL = await initSqlJs({ locateFile: () => wasmUrl });
+  const saved = await loadWebDbBytes();
+  webDb = saved ? new SQL.Database(saved) : new SQL.Database();
+  webDb.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);');
+  const start = Number(await setting('schema') ?? 0);
+  for (let v = start; v < migrations.length; v++) {
+    webDb.exec(`${migrations[v]} INSERT OR REPLACE INTO settings VALUES('schema','${v + 1}');`);
+  }
+  if (start < migrations.length || !saved) await saveWebDb();
+}
+
 export async function all(sql: string, values: unknown[] = []): Promise<any[]> {
+  if (webDb) {
+    const stmt = webDb.prepare(sql);
+    const params = clean(values);
+    if (params.length) stmt.bind(params);
+    const rows: any[] = [];
+    while (stmt.step()) rows.push(stmt.getAsObject());
+    stmt.free();
+    return rows;
+  }
   return (await db.query(sql, values)).values ?? [];
 }
-export async function run(sql: string, values: unknown[] = []) { await db.run(sql, values); }
-export async function batch(set: { statement: string; values: unknown[] }[]) { await db.executeSet(set, true); }
+
+export async function run(sql: string, values: unknown[] = []) {
+  if (webDb) {
+    const params = clean(values);
+    if (params.length) webDb.run(sql, params);
+    else webDb.run(sql);
+    await saveWebDb();
+    return;
+  }
+  await db.run(sql, values);
+}
+
+export async function batch(set: { statement: string; values: unknown[] }[]) {
+  if (webDb) {
+    webDb.run('BEGIN TRANSACTION;');
+    try {
+      for (const item of set) {
+        const params = clean(item.values ?? []);
+        if (params.length) webDb.run(item.statement, params);
+        else webDb.run(item.statement);
+      }
+      webDb.run('COMMIT;');
+    } catch (e) {
+      webDb.run('ROLLBACK;');
+      throw e;
+    }
+    await saveWebDb();
+    return;
+  }
+  await db.executeSet(set, true);
+}
+
 export async function setting(key: string): Promise<string | undefined> {
   return (await all('SELECT value FROM settings WHERE key=?', [key]))[0]?.value;
 }

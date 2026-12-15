@@ -1,10 +1,12 @@
 const SKIP = new Set(('i have has had gave give given lent lend loan udhaar udhar qarz borrowed borrow took returned repaid paid back ' +
-  'received to from ko se ne me my him her the a of amount money rs rupees cash bank salary account emergency fund in on ' +
+  'received to from form ko se ne me my him her the a of amount money rs rupees cash bank salary account emergency fund funds in on ' +
   'diye diya diay liye liya wapas kiye kiya kar today yesterday kal').split(' '));
 
 export function readUdhaar(text: string, accountNames: string[] = []): { type: string; amount: number; person: string } | null {
   let t = text.toLowerCase();
-  for (const n of accountNames) t = t.replace(n.toLowerCase(), ' ');
+  for (const n of [...accountNames].sort((a, b) => b.length - a.length)) {
+    if (n.trim()) t = t.split(n.toLowerCase()).join(' ');
+  }
   const nums = t.match(/\d[\d,]*(\.\d+)?k?\b/g) ?? [];
   if (nums.length !== 1) return null;
   const type = /\bborrow|\btook\b.*\bfrom\b|\bse\b.*(\budha?a?r\b|\bqarz\b|\bliy[ae]\b.*\bloan\b)/.test(t) ? 'borrow'
@@ -16,7 +18,7 @@ export function readUdhaar(text: string, accountNames: string[] = []): { type: s
   // A name sits next to a linking word: "to Ali", "Ali ko", "gave Ali".
   const grab = (at: number, step: number) => {
     const found: string[] = [];
-    for (let i = at + step; words[i] && !SKIP.has(words[i]) && words[i] !== '#' && found.length < 2; i += step) found.push(words[i]);
+    for (let i = at + step; words[i] && !SKIP.has(words[i]) && words[i] !== '#' && found.length < 3; i += step) found.push(words[i]);
     return (step > 0 ? found : found.reverse()).join(' ');
   };
   let person = '';

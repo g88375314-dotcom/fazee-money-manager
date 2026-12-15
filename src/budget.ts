@@ -1,4 +1,6 @@
+import { Capacitor } from '@capacitor/core';
 import { budgetTree } from './tree';
+import { icons } from './icons';
 import { uiSay, uiConfirm, uiPrompt } from './ui';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { all, batch, run, setting } from './db';
@@ -34,21 +36,22 @@ export async function status(today: string) {
       kids.some((k) => k.parent === b.category_id && k.id === t.category_id)))
       .reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0);
     const ended = !!b.end && b.end < today;
+    const upcoming = !ended && b.start > today;
     const last = ended ? b.end : today;
     let from: string = b.start;
     let next = nextSalary(from, day);
     let carry = 0;
-    while (next <= last) {
+    while (!upcoming && next <= last) {
       if (b.rollover) carry = Math.max(0, carry + b.amount - spent(from, addDays(next, -1)));
       from = next;
       next = nextSalary(from, day);
     }
-    const to = b.end && b.end < next ? b.end : addDays(next, -1);
+    const to = b.end ? (upcoming ? b.end : (b.end < next ? b.end : addDays(next, -1))) : addDays(next, -1);
     const used = spent(from, to);
     const limit = b.amount + carry;
-    const active = !ended && b.start <= today;
-    const daysLeft = Math.round((date(to).getTime() - date(today).getTime()) / 86400000) + 1;
-    return { ...b, from, to, used, limit, ended, active, day,
+    const active = !ended && !upcoming;
+    const daysLeft = Math.max(1, Math.round((date(to).getTime() - date(today).getTime()) / 86400000) + 1);
+    return { ...b, from, to, used, limit, ended, active, upcoming, day,
       safe: active ? Math.max(0, Math.floor((limit - used) / daysLeft)) : 0 };
   });
 }
@@ -66,6 +69,7 @@ export async function summary(c: Ctx) {
 }
 
 async function remind(r: { id: number; name: string; next: string }) {
+  if (!Capacitor.isNativePlatform()) return;
   const id = 100000 + r.id;
   await LocalNotifications.cancel({ notifications: [{ id }] });
   const at = new Date(r.next + 'T09:00');
@@ -93,19 +97,19 @@ export async function budgetScreen(screen: HTMLElement, c: Ctx) {
   screen.innerHTML = `
     <div id="tree"></div>
     <details class="card"><summary>Recurring payments</summary>
-      ${recurring.map((r) => `<small>${c.esc(r.name)}: ${c.rs(r.amount)}, next ${r.next}
-        <button data-stop="${r.id}">Remove</button></small>`).join('')}
+      ${recurring.map((r) => `<div class="row"><span><b>${c.esc(r.name)}</b> · ${c.rs(r.amount)}<small>Next: ${r.next}</small></span>
+        <div class="actions"><button class="icon-btn danger" data-stop="${r.id}" title="Remove" aria-label="Remove ${c.esc(r.name)}">${icons.trash}</button></div></div>`).join('')}
       <label>Name<input id="rname"></label>${field('ramount', 'Amount')}${field('rnext', 'Next due date', 'date')}
       <label>Category<select id="rcat">${options}</select></label>
       <label>Account<select id="racc">${accs.map((a) => `<option value="${a.id}">${c.esc(a.name)}</option>`).join('')}</select></label>
-      <button class="primary" id="addRecurring">Save payment</button></details>
+      <div class="actions"><button class="primary" id="addRecurring">Save payment</button></div></details>
     <details class="card"><summary>Savings goals</summary>
       ${goals.map((g) => {
         const saved = g.name.toLowerCase() === 'emergency fund' ? fund : g.saved;
-        return `<small>${c.esc(g.name)}: ${c.rs(saved)} of ${c.rs(g.target)}<progress max="${g.target}" value="${saved}"></progress></small>`;
+        return `<div class="goal-item"><small>${c.esc(g.name)}: ${c.rs(saved)} of ${c.rs(g.target)}</small><progress max="${g.target}" value="${Math.max(0, saved)}"></progress></div>`;
       }).join('')}
       <label>Goal name<input id="gname" value="Emergency Fund"></label>${field('gtarget', 'Target')}
-      ${field('gsaved', 'Saved so far (other goals)')}<button class="primary" id="addGoal">Save goal</button></details>`;
+      ${field('gsaved', 'Saved so far (other goals)')}<div class="actions"><button class="primary" id="addGoal">Save goal</button></div></details>`;
 
   const el = (id: string) => screen.querySelector<HTMLInputElement>('#' + id)!;
   const paisa = (id: string) => Math.round(Number(el(id).value.replace(/,/g, '')) * 100);
@@ -134,7 +138,9 @@ export async function budgetScreen(screen: HTMLElement, c: Ctx) {
     await c.refresh();
   });
   on('[data-stop]', async (b) => {
-    await LocalNotifications.cancel({ notifications: [{ id: 100000 + Number(b.dataset.stop) }] });
+    if (Capacitor.isNativePlatform()) {
+      await LocalNotifications.cancel({ notifications: [{ id: 100000 + Number(b.dataset.stop) }] });
+    }
     await run('DELETE FROM recurring WHERE id=?', [b.dataset.stop]);
     await c.refresh();
   });

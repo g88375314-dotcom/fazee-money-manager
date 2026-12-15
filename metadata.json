@@ -1,0 +1,8 @@
+{
+  "name": "Fazee Money Manager",
+  "description": "Personal expense, udhaar, and budget manager with natural-language entry and optional AI parsing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -2,14 +2,15 @@ import './style.css';
 import { all, batch, openDb, run, setting } from './db';
 import { backup, restore } from './backup';
 import { chat } from './chat';
-import { uiConfirm, uiPrompt, spentLabel } from './ui';
+import { icons } from './icons';
+import { uiConfirm, uiPrompt, uiSay, spentLabel } from './ui';
 import { backButton, dictionary, editBalance, notesScreen } from './extras';
 import { setAccounts } from './parser';
-import { editEntry } from './udhaar';
+import { editEntry, sheet } from './udhaar';
 import { backupDue, safetySettings, unlock, viewReceipt } from './safety';
 import { aiSettings, readPending, retry } from './ai';
 import { statsScreen } from './stats';
-import { budgetScreen, summary } from './budget';
+import { budgetScreen, status as budgetStatus, summary } from './budget';
 import { udhaarScreen } from './udhaar';
 
 const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
@@ -19,6 +20,74 @@ const paisa = (s: string) => Math.round(Number(s.replace(/,/g, '').trim() || NaN
 const now = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 const options = (rows: any[], selected?: number) =>
   rows.map((r) => `<option value="${r.id}" ${r.id === selected ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
+
+/* Dark mode + Liquid Glass effect controller */
+type ThemeMode = 'light' | 'dark' | 'system';
+type GlassCfg = { on: boolean; level: number };
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+const getTheme = (): ThemeMode => {
+  const v = localStorage.getItem('theme');
+  return v === 'light' || v === 'dark' || v === 'system' ? v : 'system';
+};
+const isDark = (mode = getTheme()) => mode === 'dark' || (mode === 'system' && darkQuery.matches);
+const getGlass = (): GlassCfg => {
+  try {
+    const raw = JSON.parse(localStorage.getItem('glass') ?? 'null');
+    return { on: raw?.on ?? true, level: typeof raw?.level === 'number' ? raw.level : 65 };
+  } catch {
+    return { on: true, level: 65 };
+  }
+};
+const applyAppearance = (cfg = getGlass(), mode = getTheme()) => {
+  const root = document.documentElement;
+  const dark = isDark(mode);
+  root.classList.toggle('dark', dark);
+  root.classList.toggle('liquid-glass', cfg.on);
+  root.style.colorScheme = dark ? 'dark' : 'light';
+  if (cfg.on) {
+    const t = Math.min(100, Math.max(0, cfg.level)) / 100;
+    const hi = (0.92 - t * 0.30).toFixed(2);
+    const lo = (0.82 - t * 0.38).toFixed(2);
+    const navAlpha = (0.88 - t * 0.32).toFixed(2);
+    const btnHi = (0.90 - t * 0.24).toFixed(2);
+    const btnLo = (0.74 - t * 0.34).toFixed(2);
+    const blur = Math.round(8 + t * 24);
+    const btnBlur = Math.round(6 + t * 14);
+    const sat = Math.round(140 + t * 80);
+    const spec = (0.55 + t * 0.42).toFixed(2);
+    const edge = (0.55 + t * 0.35).toFixed(2);
+    const darkEdge = (0.12 + t * 0.14).toFixed(2);
+    root.style.setProperty('--glass-hi', hi);
+    root.style.setProperty('--glass-lo', lo);
+    root.style.setProperty('--surface-bg', dark ? `rgba(19, 31, 25, ${lo})` : `rgba(255, 255, 255, ${lo})`);
+    root.style.setProperty('--nav-bg', dark ? `rgba(17, 28, 22, ${navAlpha})` : `rgba(255, 255, 255, ${navAlpha})`);
+    root.style.setProperty('--glass-btn-hi', btnHi);
+    root.style.setProperty('--glass-btn-lo', btnLo);
+    root.style.setProperty('--glass-blur', `${blur}px`);
+    root.style.setProperty('--glass-btn-blur', `${btnBlur}px`);
+    root.style.setProperty('--glass-sat', `${sat}%`);
+    root.style.setProperty('--glass-spec', spec);
+    root.style.setProperty('--glass-dark-edge', darkEdge);
+    root.style.setProperty('--glass-edge', dark ? `rgba(255, 255, 255, ${darkEdge})` : `rgba(255, 255, 255, ${edge})`);
+  } else {
+    root.style.setProperty('--glass-hi', '1');
+    root.style.setProperty('--glass-lo', '1');
+    root.style.removeProperty('--surface-bg');
+    root.style.removeProperty('--nav-bg');
+    root.style.setProperty('--glass-btn-hi', '1');
+    root.style.setProperty('--glass-btn-lo', '1');
+    root.style.setProperty('--glass-blur', '0px');
+    root.style.setProperty('--glass-btn-blur', '0px');
+    root.style.setProperty('--glass-sat', '100%');
+    root.style.setProperty('--glass-spec', '0');
+    root.style.removeProperty('--glass-dark-edge');
+    root.style.removeProperty('--glass-edge');
+  }
+};
+applyAppearance();
+darkQuery.addEventListener('change', () => {
+  if (getTheme() === 'system') applyAppearance();
+});
 
 let tab = 'chat';
 let search = '';
@@ -50,28 +119,67 @@ async function render() {
   const headings = () => [...document.querySelectorAll('#screen summary')];
   const wasOpen = drawn === tab ? headings().filter((h) => h.parentElement!.hasAttribute('open')).map((h) => h.textContent) : [];
   drawn = tab;
+  $<HTMLElement>('tabs').classList.remove('compact');
   await draw();
   for (const h of headings()) if (wasOpen.includes(h.textContent)) h.parentElement!.setAttribute('open', '');
 }
 const spentName = (t: string) => ({ lend: 'Lent', receive: 'Got back', borrow: 'Borrowed', repay: 'Repaid' })[t] ?? t[0].toUpperCase() + t.slice(1);
+const editRow = (row: any) => ['correction', 'lend', 'receive', 'borrow', 'repay'].includes(row.type)
+  ? editEntry(row, { esc, refresh: render }) : form(row);
+
+async function updateHeaderRing() {
+  const ringBtn = $<HTMLButtonElement>('budgetRing');
+  if (!(await setting('setup'))) {
+    ringBtn.hidden = true;
+    return;
+  }
+  const active = (await budgetStatus(now().slice(0, 10))).filter((b) => b.active);
+  const overall = active.find((b) => !b.category_id);
+  const used = overall ? overall.used : active.reduce((s, b) => s + b.used, 0);
+  const limit = overall ? overall.limit : active.reduce((s, b) => s + b.limit, 0);
+  const pct = limit > 0 ? Math.round((used / limit) * 100) : 0;
+  const clamped = Math.min(100, Math.max(0, pct));
+  const r = 14;
+  const circ = 2 * Math.PI * r;
+  const offset = circ * (1 - clamped / 100);
+  const cls = pct > 100 ? 'over' : pct >= 80 ? 'warn' : '';
+  ringBtn.hidden = false;
+  ringBtn.innerHTML = `<span class="ring-meta"><b>${rs(used)}</b><span>${limit > 0 ? 'of ' + rs(limit) : 'No budget'}</span></span>
+    <svg class="ring-svg" viewBox="0 0 36 36" aria-hidden="true">
+      <circle class="ring-track" cx="18" cy="18" r="${r}"/>
+      <circle class="ring-fill ${cls}" cx="18" cy="18" r="${r}" stroke-dasharray="${circ.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"/>
+      <text class="ring-pct" x="18" y="21" text-anchor="middle">${pct}%</text>
+    </svg>`;
+  ringBtn.onclick = () => { tab = 'budget'; render(); };
+}
 
 async function draw() {
   const screen = $<HTMLElement>('screen');
-  $<HTMLElement>('title').innerHTML = tab === 'chat' ? '<b>Fazee</b><span>Money Manager</span>'
-    : `<b>${tab[0].toUpperCase() + tab.slice(1)}</b>`;
+  const accStrip = $<HTMLElement>('accStrip');
+  const titleSub = tab === 'chat' ? 'Money Manager' : tab[0].toUpperCase() + tab.slice(1);
+  $<HTMLElement>('title').innerHTML = `<span class="brand-lockup">${icons.logo}<span class="brand-text"><b>Fazee</b><span>${esc(titleSub)}</span></span></span>`;
   document.querySelectorAll<HTMLButtonElement>('nav button').forEach((b) =>
     b.setAttribute('aria-current', String(b.dataset.id === tab ? 'page' : false)));
-  if (!(await setting('setup'))) return setup();
+  await updateHeaderRing();
+  if (!(await setting('setup'))) {
+    accStrip.hidden = true;
+    accStrip.innerHTML = '';
+    return setup();
+  }
+  if (tab !== 'chat') {
+    accStrip.hidden = true;
+    accStrip.innerHTML = '';
+  }
   if (tab === 'chat') {
-    await chat(screen, { esc, rs, now, balances, add: () => form(), refresh: render });
+    await chat(screen, { esc, rs, now, balances, add: () => form(), edit: editRow, refresh: render });
     const h = document.createElement('button');
     h.textContent = 'View history ›';
     h.className = 'link';
     h.onclick = () => { tab = 'history'; render(); };
-    screen.querySelector('.balances')!.after(h);
     const line = await summary({ esc, rs, now, refresh: render });
-    if (line) h.insertAdjacentHTML('beforebegin', `<div class="card">${line}</div>`);
-    if (await backupDue()) h.insertAdjacentHTML('afterend', '<small>No backup in the last 7 days. Go to More &gt; Back up.</small>');
+    if (await backupDue()) screen.insertAdjacentHTML('afterbegin', '<small class="muted-note">No backup in the last 7 days. Go to More › Back up.</small>');
+    screen.prepend(h);
+    if (line) screen.insertAdjacentHTML('afterbegin', `<div class="card">${line}</div>`);
     screen.scrollTop = screen.scrollHeight;
     readPending(now().slice(0, 10)).then((changed) => { if (changed && tab === 'chat') render(); });
   } else if (tab === 'history') {
@@ -79,9 +187,11 @@ async function draw() {
       LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN accounts f ON f.id=t.from_acc LEFT JOIN people p ON p.id=t.person_id
       LEFT JOIN accounts d ON d.id=t.to_acc WHERE t.deleted=0 ORDER BY t.date DESC, t.id DESC`);
     screen.innerHTML = `<button id="back">‹ Back to Chat</button>
-      <input id="q" type="search" placeholder="Search name, note or amount" aria-label="Search entries" value="${esc(search)}">
-      <select id="f" aria-label="Filter by type">${['', 'expense', 'income', 'transfer', 'refund', 'fee', 'correction', 'lend', 'receive', 'borrow', 'repay']
-        .map((v) => `<option value="${v}" ${v === filter ? 'selected' : ''}>${v ? spentName(v) : 'All types'}</option>`).join('')}</select>
+      <div class="toolbar">
+        <input id="q" type="search" placeholder="Search name, note or amount" aria-label="Search entries" value="${esc(search)}">
+        <select id="f" aria-label="Filter by type">${['', 'expense', 'income', 'transfer', 'refund', 'fee', 'correction', 'lend', 'receive', 'borrow', 'repay']
+          .map((v) => `<option value="${v}" ${v === filter ? 'selected' : ''}>${v ? spentName(v) : 'All types'}</option>`).join('')}</select>
+      </div>
       <div id="list" aria-live="polite"></div>`;
     $('back').onclick = () => { tab = 'chat'; render(); };
     const list = () => {
@@ -89,13 +199,16 @@ async function draw() {
         `${r.category} ${r.person} ${r.comment} ${r.source} ${r.target} ${r.amount / 100} ${r.date}`.toLowerCase().includes(search.toLowerCase()));
       let day = '';
       $('list').innerHTML = shown.slice(0, limit).map((r) => {
-        const head = r.date.slice(0, 10) === day ? '' : `<h2>${new Date((day = r.date.slice(0, 10)) + 'T12:00')
+        const head = r.date.slice(0, 10) === day ? '' : `<h2 style="margin:14px 0 8px">${new Date((day = r.date.slice(0, 10)) + 'T12:00')
           .toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</h2>`;
-        return `${head}<details class="card"><summary><b>${rs(r.amount)}</b> ${spentName(r.type)}
+        return `${head}<details class="card" style="margin-bottom:10px"><summary><span><b>${rs(r.amount)}</b> · ${spentName(r.type)}</span>
           <small>${esc(r.person ?? r.category ?? '')} ${esc([r.source, r.target].filter(Boolean).join(' → '))}</small></summary>
-          <small>${r.date.slice(11)} ${esc(r.comment)}</small>
-          <button data-edit="${r.id}">Edit</button><button data-receipt="${r.id}">Receipt</button>
-          <button data-del="${r.id}">Delete</button></details>`;
+          <small>${r.date.slice(11)}${r.comment ? ' · ' + esc(r.comment) : ''}</small>
+          <div class="actions">
+            <button class="icon-btn sm" data-edit="${r.id}" title="Edit entry" aria-label="Edit entry">${icons.pencil}</button>
+            <button class="icon-btn sm" data-receipt="${r.id}" title="Receipt" aria-label="Receipt">${icons.receipt}</button>
+            <button class="icon-btn sm danger" data-del="${r.id}" title="Delete entry" aria-label="Delete entry">${icons.trash}</button>
+          </div></details>`;
       }).join('') || '<p class="empty">No entries found. Try another search, or add one from Chat.</p>';
       if (shown.length > limit) {
         const more = document.createElement('button');
@@ -106,8 +219,7 @@ async function draw() {
       $('list').querySelectorAll<HTMLButtonElement>('[data-edit],[data-del],[data-receipt]').forEach((b) => (b.onclick = async () => {
         if (b.dataset.receipt) return viewReceipt(Number(b.dataset.receipt), () => toast('Receipt saved'));
         const row = rows.find((r) => r.id === Number(b.dataset.edit ?? b.dataset.del));
-        if (b.dataset.edit) return ['correction', 'lend', 'receive', 'borrow', 'repay'].includes(row.type)
-          ? editEntry(row, { esc, refresh: render }) : form(row);
+        if (b.dataset.edit) return editRow(row);
         await run('UPDATE transactions SET deleted=1 WHERE id=?', [row.id]);
         await render();
         toast('Deleted ', () => run('UPDATE transactions SET deleted=0 WHERE id=?', [row.id]));
@@ -126,26 +238,118 @@ async function draw() {
     await notesScreen(screen, { esc, rs, now, balances, refresh: render });
   } else if (tab === 'more') {
     const cats = await all('SELECT * FROM categories ORDER BY hidden, name');
-    screen.innerHTML = `<div class="card"><h2>Backup</h2><button class="primary" id="backup">Back up now</button>
-      <label>Restore from file<input type="file" id="file" accept=".json,application/json"></label></div>
-      <details class="card"><summary>Accounts</summary><button id="newacc">Add account</button>
-      ${(await balances()).map((a) => `<div class="card row"><span>${esc(a.name)}<br><b>${rs(a.balance)}</b></span><button data-amount="${a.id}">Edit amount</button><button data-ren="${a.id}">Rename</button>
-        ${a.id === 1 ? '<small>Main account</small>' : `<button data-drop="${a.id}">Delete</button>`}</div>`).join('')}
+    const topCats = cats.filter((c) => !c.parent);
+    const glass = getGlass();
+    let theme = getTheme();
+    const themeLabel = (m: ThemeMode) => (m === 'dark' ? 'Dark' : m === 'light' ? 'Light' : 'System');
+    const catRow = (c: any, isSub = false) => `<div class="card row ${isSub ? 'row-sub' : ''}">
+      <span>${isSub ? '↳ ' : ''}${esc(c.name)}${c.hidden ? ' <small>(hidden)</small>' : ''}</span>
+      <div class="actions">
+        <div class="pop-menu" hidden>
+          <button class="icon-btn sm" data-name="${c.id}" title="Rename" aria-label="Rename">${icons.pencil}</button>
+          ${!isSub && c.kind !== 'income' ? `<button class="icon-btn sm" data-sub="${c.id}" title="Add sub-category" aria-label="Add sub-category">${icons.plus}</button>` : ''}
+          <button class="icon-btn sm" data-hide="${c.id}" title="${c.hidden ? 'Show' : 'Hide'}" aria-label="${c.hidden ? 'Show' : 'Hide'}">${c.hidden ? icons.eye : icons.eyeOff}</button>
+          <button class="icon-btn sm danger" data-delcat="${c.id}" title="Delete category" aria-label="Delete category">${icons.trash}</button>
+        </div>
+        <button class="icon-btn sm" data-catmenu="1" title="Category options" aria-label="Category options" aria-expanded="false">${icons.dots}</button>
+      </div></div>`;
+    screen.innerHTML = `<div class="card"><h2>Backup</h2>
+        <div class="actions"><button class="primary" id="backup">Back up now</button></div>
+        <label>Restore from file<input type="file" id="file" accept=".json,application/json"></label></div>
+      <details class="card"><summary><span>Appearance</span><small id="appState">${themeLabel(theme)} · Glass ${glass.on ? 'On' : 'Off'}</small></summary>
+        <div class="setting-block">
+          <span class="setting-label">Dark mode</span>
+          <div class="chips" role="group" aria-label="Dark mode">
+            <button type="button" data-theme="light" aria-pressed="${theme === 'light'}">Off</button>
+            <button type="button" data-theme="dark" aria-pressed="${theme === 'dark'}">On</button>
+            <button type="button" data-theme="system" aria-pressed="${theme === 'system'}">Follow system</button>
+          </div>
+        </div>
+        <label class="toggle-row">
+          <span>Apple-style Liquid Glass</span>
+          <input type="checkbox" class="switch" id="glassOn" ${glass.on ? 'checked' : ''}>
+        </label>
+        <label>
+          <span class="slider-head"><span>Glass intensity</span><span id="glassVal">${glass.level}%</span></span>
+          <input type="range" id="glassLevel" min="0" max="100" value="${glass.level}" ${glass.on ? '' : 'disabled'}>
+        </label>
       </details>
-      <details class="card"><summary>Categories</summary><button id="new">Add expense category</button><button id="newin">Add income source</button>
-      ${cats.map((c) => `<div class="card row"><span>${esc(c.name)} ${c.hidden ? '(hidden)' : ''}</span>
-        <button data-name="${c.id}">Rename</button><button data-hide="${c.id}">${c.hidden ? 'Show' : 'Hide'}</button></div>`).join('')}</details>`;
+      <details class="card"><summary>Accounts</summary>
+        <div class="actions"><button id="newacc">${icons.plus} Add account</button></div>
+        ${(await balances()).map((a) => `<div class="card row"><span>${esc(a.name)}<br><b>${rs(a.balance)}</b></span>
+          <button class="icon-btn sm" data-accedit="${a.id}" title="Edit account" aria-label="Edit account">${icons.pencil}</button></div>`).join('')}
+      </details>
+      <details class="card"><summary>Categories</summary>
+        <div class="actions">
+          <button id="new">${icons.plus} Expense category</button>
+          <button id="newin">${icons.plus} Income source</button>
+        </div>
+        ${topCats.map((c) => catRow(c, false) + cats.filter((s) => s.parent === c.id).map((s) => catRow(s, true)).join('')).join('')}
+      </details>`;
+    const gOn = screen.querySelector<HTMLInputElement>('#glassOn')!;
+    const gLvl = screen.querySelector<HTMLInputElement>('#glassLevel')!;
+    const appState = screen.querySelector<HTMLElement>('#appState')!;
+    const gVal = screen.querySelector<HTMLElement>('#glassVal')!;
+    const updateAppearance = () => {
+      const cfg = { on: gOn.checked, level: Number(gLvl.value) };
+      localStorage.setItem('glass', JSON.stringify(cfg));
+      localStorage.setItem('theme', theme);
+      gLvl.disabled = !cfg.on;
+      appState.textContent = `${themeLabel(theme)} · Glass ${cfg.on ? 'On' : 'Off'}`;
+      gVal.textContent = `${cfg.level}%`;
+      applyAppearance(cfg, theme);
+    };
+    gOn.onchange = updateAppearance;
+    gLvl.oninput = updateAppearance;
+    screen.querySelectorAll<HTMLButtonElement>('[data-theme]').forEach((b) => (b.onclick = () => {
+      theme = b.dataset.theme as ThemeMode;
+      screen.querySelectorAll<HTMLButtonElement>('[data-theme]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      updateAppearance();
+    }));
+
     $('backup').onclick = () => backup().catch((e) => toast('Backup not shared: ' + e.message));
     $('file').onchange = async () => {
       if (await restore($('file').files![0])) { await render(); toast('Restored'); }
     };
     $('newin').onclick = async () => {
       const n = (await uiPrompt('Income source name'))?.trim();
-      if (n) { await run("INSERT INTO categories(name,kind) VALUES(?,'income')", [n]); await render(); }
+      if (n) { await run("INSERT OR IGNORE INTO categories(name,kind) VALUES(?,'income')", [n]); await render(); }
     };
     const accs = await balances();
-    screen.querySelectorAll<HTMLButtonElement>('[data-amount]').forEach((b) =>
-      (b.onclick = () => editBalance(Number(b.dataset.amount), { esc, rs, now, balances, refresh: render })));
+    screen.querySelectorAll<HTMLButtonElement>('[data-accedit]').forEach((b) => (b.onclick = () => {
+      const a = accs.find((x) => x.id === Number(b.dataset.accedit));
+      if (!a) return;
+      const view = sheet(`<h2>Edit account</h2>
+        <label>Account name<input name="name" value="${esc(a.name)}"></label>
+        <label>Current balance<input name="amount" inputmode="decimal" value="${a.balance / 100}"></label>
+        ${a.id === 1 ? '' : `<div class="actions"><button class="drop danger">${icons.trash} Delete account</button></div>`}`);
+      const get = (n: string) => view.querySelector<HTMLInputElement>(`[name=${n}]`)!.value;
+      view.querySelector<HTMLButtonElement>('.ok')!.onclick = async () => {
+        const name = get('name').trim();
+        const target = paisa(get('amount'));
+        if (!name || !Number.isFinite(target)) return uiSay('Enter a valid name and number.');
+        const ops: { statement: string; values: unknown[] }[] = [];
+        if (name !== a.name) ops.push({ statement: 'UPDATE accounts SET name=? WHERE id=?', values: [name, a.id] });
+        const diff = target - a.balance;
+        if (diff) {
+          ops.push({
+            statement: "INSERT INTO transactions(type,amount,from_acc,to_acc,date) VALUES('correction',?,?,?,?)",
+            values: [Math.abs(diff), diff < 0 ? a.id : null, diff > 0 ? a.id : null, now()],
+          });
+        }
+        if (ops.length) await batch(ops);
+        view.remove();
+        await render();
+        toast('Account updated');
+      };
+      view.querySelector<HTMLButtonElement>('.drop')?.addEventListener('click', async () => {
+        if (a.balance) return toast('Transfer the money out first.');
+        if (!(await uiConfirm(`Delete ${a.name}? Its old entries stay in History.`))) return;
+        await run('UPDATE accounts SET hidden=1 WHERE id=?', [a.id]);
+        view.remove();
+        await render();
+      });
+    }));
     $('newacc').onclick = async () => {
       const name = (await uiPrompt('Account name'))?.trim();
       if (!name) return;
@@ -154,22 +358,38 @@ async function draw() {
       await run('INSERT INTO accounts(name,opening) VALUES(?,?)', [name, opening]);
       await render();
     };
-    screen.querySelectorAll<HTMLButtonElement>('[data-ren],[data-drop]').forEach((b) => (b.onclick = async () => {
-      const a = accs.find((x) => x.id === Number(b.dataset.ren ?? b.dataset.drop));
-      if (b.dataset.ren) {
-        const name = (await uiPrompt('Account name', a.name))?.trim();
-        if (name) await run('UPDATE accounts SET name=? WHERE id=?', [name, a.id]);
-      } else {
-        if (a.balance) return toast('Transfer the money out first.');
-        if (await uiConfirm(`Delete ${a.name}? Its old entries stay in History.`)) await run('UPDATE accounts SET hidden=1 WHERE id=?', [a.id]);
-      }
-      await render();
+    screen.querySelectorAll<HTMLButtonElement>('[data-catmenu]').forEach((b) => (b.onclick = () => {
+      const menu = b.parentElement!.querySelector<HTMLElement>('.pop-menu');
+      if (!menu) return;
+      menu.hidden = !menu.hidden;
+      b.setAttribute('aria-expanded', String(!menu.hidden));
     }));
     const ask = async (old = '') => (await uiPrompt('Category name', old))?.trim();
     $('new').onclick = async () => {
       const n = await ask();
-      if (n) { await run('INSERT INTO categories(name) VALUES(?)', [n]); await render(); }
+      if (n) { await run('INSERT OR IGNORE INTO categories(name) VALUES(?)', [n]); await render(); }
     };
+    screen.querySelectorAll<HTMLButtonElement>('[data-sub]').forEach((b) => (b.onclick = async () => {
+      const parentId = Number(b.dataset.sub);
+      const parent = cats.find((c) => c.id === parentId);
+      const n = (await uiPrompt(`Sub-category under ${parent.name}`))?.trim();
+      if (n) {
+        await run('INSERT OR IGNORE INTO categories(name,parent) VALUES(?,?)', [n, parentId]);
+        await run('UPDATE categories SET parent=?, hidden=0 WHERE lower(name)=lower(?)', [parentId, n]);
+        await render();
+      }
+    }));
+    screen.querySelectorAll<HTMLButtonElement>('[data-delcat]').forEach((b) => (b.onclick = async () => {
+      const cid = Number(b.dataset.delcat);
+      if (!(await uiConfirm('Delete this category? Existing entries stay uncategorized.'))) return;
+      await batch([
+        { statement: 'UPDATE transactions SET category_id=NULL WHERE category_id=?', values: [cid] },
+        { statement: 'UPDATE categories SET parent=NULL WHERE parent=?', values: [cid] },
+        { statement: 'DELETE FROM budgets WHERE category_id=?', values: [cid] },
+        { statement: 'DELETE FROM categories WHERE id=?', values: [cid] },
+      ]);
+      await render();
+    }));
     screen.querySelectorAll<HTMLButtonElement>('[data-name],[data-hide]').forEach((b) => (b.onclick = async () => {
       if (b.dataset.hide) await run('UPDATE categories SET hidden=1-hidden WHERE id=?', [b.dataset.hide]);
       else {
@@ -193,7 +413,7 @@ async function setup() {
     3. Back up often from More.</small></div>
     ${accounts.map((a) => `<label>${esc(a.name)}<input id="a${a.id}" inputmode="decimal" value="0"></label>`).join('')}
     <label>Salary day of month<input id="day" type="number" min="1" max="31" value="1"></label>
-    <button class="primary" id="done">Start</button>`;
+    <div class="actions"><button class="primary" id="done">Start</button></div>`;
   $('done').onclick = async () => {
     const values = accounts.map((a) => paisa($(`a${a.id}`).value));
     const day = Number($('day').value);
@@ -212,14 +432,17 @@ const KINDS: Record<string, string> = { expense: 'Expense', income: 'Income', tr
 async function form(old?: any) {
   const accounts = await balances();
   const cats = await all('SELECT * FROM categories WHERE hidden=0 OR id=? ORDER BY name', [old?.category_id ?? 0]);
+  const oldCat = cats.find((c) => c.id === old?.category_id);
+  const oldParent = oldCat?.parent ? cats.find((c) => c.id === oldCat.parent) : oldCat;
   const draft = old ? null : JSON.parse(localStorage.getItem('draft') ?? 'null');
   const d = draft ?? {
     type: old?.type ?? 'expense', amount: old ? String(old.amount / 100) : '',
     acc: String(old?.from_acc ?? old?.to_acc ?? 1), to: String(old?.to_acc ?? 2),
-    cat: String(old?.category_id ?? ''), comment: old?.comment ?? '', date: old?.date ?? now(),
+    cat: String(oldParent?.id ?? ''), subcat: String(oldCat?.parent ? oldCat.id : ''),
+    comment: old?.comment ?? '', date: old?.date ?? now(),
   };
   let type: string = d.type;
-  $<HTMLElement>('title').innerHTML = `<b>${old ? 'Edit entry' : 'New entry'}</b>`;
+  $<HTMLElement>('title').innerHTML = `<span class="brand-lockup">${icons.logo}<span class="brand-text"><b>${old ? 'Edit entry' : 'New entry'}</b><span>Fazee</span></span></span>`;
   $<HTMLElement>('screen').innerHTML = `
     <div class="chips" role="group" aria-label="Entry type">${Object.entries(KINDS).filter(([k]) => !old || k !== 'correction')
       .map(([k, v]) => `<button data-kind="${k}">${v}</button>`).join('')}</div>
@@ -227,32 +450,47 @@ async function form(old?: any) {
     <label><span id="fromLabel">Spent from</span><select id="acc">${options(accounts)}</select></label>
     <label id="toRow">To<select id="to">${options(accounts)}</select></label>
     <label id="catRow"><span id="catLabel">Category</span><select id="cat"></select></label>
+    <label id="subRow" hidden>Sub-category<select id="subcat"></select></label>
     <label>Note (optional)<input id="comment"></label>
     <label>Date and time<input id="date" type="datetime-local"></label>
     <small id="error" class="error" role="alert"></small>
-    <button class="primary" id="save">Save</button><button id="cancel">Cancel</button>`;
-  const ids = ['amount', 'acc', 'to', 'cat', 'comment', 'date'];
+    <div class="actions">
+      <button class="primary" id="save">Save</button>
+      <button id="cancel">Cancel</button>
+      ${old ? `<button class="danger" id="delEntry">${icons.trash} Delete</button>` : ''}
+    </div>`;
+  const ids = ['amount', 'acc', 'to', 'cat', 'subcat', 'comment', 'date'];
   const keep = () => {
     if (!old) localStorage.setItem('draft', JSON.stringify({ type, ...Object.fromEntries(ids.map((i) => [i, $(i).value])) }));
   };
+  const syncSub = (chosenSub = '') => {
+    const mainId = Number($('cat').value);
+    const main = cats.find((c) => c.id === mainId);
+    const subs = !main || $('catRow').hidden ? [] : cats.filter((c) => c.parent === mainId);
+    $<HTMLElement>('subRow').hidden = subs.length === 0;
+    $('subcat').innerHTML = `<option value="">General (${esc(main?.name ?? '')})</option>` + options(subs, Number(chosenSub));
+  };
   // Each type shows only its own fields and categories.
-  const fit = (chosen: string) => {
+  const fit = (chosenMain: string, chosenSub = '') => {
     $<HTMLElement>('amountLabel').textContent = type === 'correction' ? 'Correct balance now' : 'Amount';
     $<HTMLElement>('fromLabel').textContent = spentLabel[type];
     $<HTMLElement>('toRow').hidden = type !== 'transfer';
     $<HTMLElement>('catRow').hidden = !['expense', 'income', 'refund'].includes(type);
     $<HTMLElement>('catLabel').textContent = type === 'income' ? 'Source' : 'Category';
-    $('cat').innerHTML = options(cats.filter((c) => c.kind === 'both' || (c.kind === 'income') === (type === 'income')
-      || c.id === old?.category_id), Number(chosen));
+    $('cat').innerHTML = options(cats.filter((c) => !c.parent && (c.kind === 'both' || (c.kind === 'income') === (type === 'income')
+      || c.id === oldParent?.id)), Number(chosenMain));
+    syncSub(chosenSub);
     document.querySelectorAll<HTMLElement>('[data-kind]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.kind === type)));
   };
-  ids.filter((k) => k !== 'cat').forEach((k) => ($(k).value = d[k]));
+  ids.filter((k) => k !== 'cat' && k !== 'subcat').forEach((k) => ($(k).value = d[k]));
   for (const k of ['acc', 'to']) if (($(k) as unknown as HTMLSelectElement).selectedIndex < 0) ($(k) as unknown as HTMLSelectElement).selectedIndex = 0;
-  fit(d.cat);
+  fit(d.cat, d.subcat);
   ids.forEach((k) => ($(k).oninput = keep));
+  $('cat').onchange = () => { syncSub(''); keep(); };
+  $('subcat').onchange = keep;
   document.querySelectorAll<HTMLButtonElement>('[data-kind]').forEach((b) => (b.onclick = () => {
     type = b.dataset.kind!;
-    fit($('cat').value);
+    fit($('cat').value, $('subcat').value);
     keep();
   }));
   const fail = (message: string, field = 'amount') => {
@@ -262,6 +500,18 @@ async function form(old?: any) {
   };
   const leave = () => { localStorage.removeItem('draft'); render(); };
   $('cancel').onclick = leave;
+  if (old) {
+    $('delEntry').onclick = async () => {
+      if (!await uiConfirm('Delete this entry?')) return;
+      await run('UPDATE transactions SET deleted=1 WHERE id=?', [old.id]);
+      if (old.message_id) {
+        const rest = await all('SELECT 1 FROM transactions WHERE message_id=? AND deleted=0 LIMIT 1', [old.message_id]);
+        if (!rest.length) await run("UPDATE messages SET status='dismissed' WHERE id=?", [old.message_id]);
+      }
+      leave();
+      toast('Deleted');
+    };
+  }
   $('save').onclick = async () => {
     ids.forEach((k) => $(k).removeAttribute('aria-invalid'));
     const acc = Number($('acc').value);
@@ -277,7 +527,7 @@ async function form(old?: any) {
     }
     if (!amount) return fail(type === 'correction' ? 'The balance already matches.' : 'The amount must be above zero.');
     if (from === to) return fail('Choose two different accounts.', 'to');
-    const category = ['expense', 'income', 'refund'].includes(type) ? Number($('cat').value) || null : null;
+    const category = ['expense', 'income', 'refund'].includes(type) ? (Number($('subcat').value) || Number($('cat').value) || null) : null;
     const values = [type, amount, from, to, category, $('comment').value.trim(), $('date').value];
     ($('save') as unknown as HTMLButtonElement).disabled = true;
     await run(old
@@ -295,11 +545,37 @@ for (const [id, label] of [['chat', 'Chat'], ['udhaar', 'Udhaar'], ['budget', 'B
   const icon: Record<string, string> = { chat: 'M4 5h16v11H9l-5 4z', udhaar: 'M7 8h13l-4-4M17 16H4l4 4', budget: 'M12 3a9 9 0 1 0 9 9h-9z',
     stats: 'M5 20v-7M12 20V4M19 20v-11', more: 'M5 12h.01M12 12h.01M19 12h.01',
     notes: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h3' };
-  b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon[id]}"/></svg>${label}`;
+  b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon[id]}"/></svg><span class="nav-label">${label}</span>`;
   b.dataset.id = id;
   b.onclick = () => { tab = id; render(); };
   $<HTMLElement>('tabs').append(b);
 }
+
+/* Shrinking Instagram / Apple Photos style bottom dock on scroll & text input focus */
+let lastScroll = 0;
+$<HTMLElement>('screen').addEventListener('scroll', () => {
+  const s = $<HTMLElement>('screen');
+  const nav = $<HTMLElement>('tabs');
+  const cur = s.scrollTop;
+  if (cur > lastScroll + 8 && cur > 40) nav.classList.add('compact');
+  else if (cur < lastScroll - 8 || cur <= 16) nav.classList.remove('compact');
+  lastScroll = cur;
+}, { passive: true });
+document.addEventListener('focusin', (e) => {
+  const el = e.target as HTMLElement | null;
+  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && (el as HTMLInputElement).type !== 'checkbox' && (el as HTMLInputElement).type !== 'range') {
+    $<HTMLElement>('tabs').classList.add('compact');
+  }
+});
+document.addEventListener('focusout', () => {
+  setTimeout(() => {
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || (active.tagName !== 'INPUT' && active.tagName !== 'TEXTAREA')) {
+      $<HTMLElement>('tabs').classList.remove('compact');
+    }
+  }, 120);
+});
+
 window.addEventListener('unhandledrejection', (e) => toast('Not saved: ' + (e.reason?.message ?? e.reason)));
 window.addEventListener('online', () => { retry(); if (tab === 'chat') render(); });
 let hiddenAt = 0;
