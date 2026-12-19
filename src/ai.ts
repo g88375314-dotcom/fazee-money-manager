@@ -3,6 +3,7 @@ import { all, run } from './db';
 import { Item, parse } from './parser';
 import { translate } from './words';
 import { parseUdhaar } from './udhaar';
+import { isIsoDatePrefix } from './utils';
 
 type Config = { on: boolean };
 const config = async (): Promise<Config> => ({
@@ -26,14 +27,24 @@ export function localQuery(text: string, today: string): Query | null {
 export const isQuestion = (t: string) => /\?\s*$|^(how much|kitna)\b/i.test(t);
 
 async function askServer(payload: Record<string, unknown>) {
-  const r = await fetch('/api/ai', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || `AI request failed (${r.status}).`);
-  return data;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20000);
+  try {
+    const r = await fetch('/api/ai', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: ctrl.signal,
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || `AI request failed (${r.status}).`);
+    return data;
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') throw new Error('Request timed out. Please try again.');
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function validate(data: any, created: string, accIds: number[]): Item[] {
@@ -71,7 +82,9 @@ export async function readPending(today: string): Promise<boolean> {
         if (localQuery(m.text, today)) continue;
         tried.add(m.id);
         const q = await askServer({ mode: 'question', text: m.text, today, categories: cats });
-        result = { term: String(q.term ?? ''), from: String(q.from), to: String(q.to) };
+        const from = isIsoDatePrefix(q.from) ? q.from : today.slice(0, 7);
+        const to = isIsoDatePrefix(q.to) ? q.to : from;
+        result = { term: String(q.term ?? '').slice(0, 60), from, to };
       } else {
         const u = await parseUdhaar(translate(m.text, words), m.created);
         const r = parse(translate(m.text, words), m.created, learned, cats);

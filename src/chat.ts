@@ -5,8 +5,9 @@ import { parse, Item, Result } from './parser';
 import { translate } from './words';
 import { accountSheet } from './extras';
 import { apply, card, detect, revert } from './powers';
-import { aiError, isQuestion, localQuery } from './ai';
+import { aiError, isQuestion, localQuery, retry } from './ai';
 import { UDHAAR, parseUdhaar, people, unclear } from './udhaar';
+import { safeJsonParse } from './utils';
 
 type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string;
   balances: () => Promise<any[]>; add: () => void; edit: (row: any) => void; refresh: () => Promise<void> };
@@ -64,7 +65,7 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     && Math.abs(Date.parse(m.created) - Date.parse(t.date)) <= 600000));
   const words = await all('SELECT * FROM dictionary');
   const readings = new Map<number, Item[] | null>();
-  for (const m of messages) readings.set(m.id, await parseUdhaar(translate(m.text, words), m.created));
+  for (const m of messages) readings.set(m.id, await parseUdhaar(translate(m.text, words), m.created, accounts));
 
   const renderDetails = (m: any, rows: any[]) => {
     if (!rows.length) {
@@ -104,10 +105,10 @@ export async function chat(screen: HTMLElement, c: Ctx) {
   const reply = (m: any) => {
     if (commands[m.id]) return commands[m.id];
     if (m.status === 'question') {
-      const q = localQuery(m.text, c.now().slice(0, 10)) ?? (m.ai ? JSON.parse(m.ai) : null);
+      const q = localQuery(m.text, c.now().slice(0, 10)) ?? safeJsonParse<{ term: string; from: string; to: string } | null>(m.ai, null);
       // The app does the arithmetic, never the AI.
       const total = q && spends.filter((t) => t.d.slice(0, q.from.length) >= q.from && t.d.slice(0, q.to.length) <= q.to
-        && t.words.includes(q.term.toLowerCase())).reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0);
+        && t.words.includes(String(q.term ?? '').toLowerCase())).reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0);
       return `<div class="card" data-tone="info">${q ? `${c.esc(q.term || 'All spending')} (${c.esc(q.from)}${q.to !== q.from ? ' to ' + c.esc(q.to) : ''}): <b class="tone-amt">${c.rs(total)}</b>`
         : 'I need AI for this question. Try: how much on petrol this month?'}
         <div class="actions"><button data-drop="${m.id}">Dismiss</button></div></div>`;
@@ -139,13 +140,17 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     let r: Result = u ? { items: u, why: '' } : parse(translate(m.text, words), m.created, learned, allNames);
     const asked = r.items.length === 1 && !r.items[0].type && !r.items[0].category ? unclear(m.text, m.created) : null;
     if (asked) r = { items: asked, why: '' };
-    if (m.ai && !u && (!r.items.length || r.items.some((i) => !i.type))) r = { items: JSON.parse(m.ai), why: '' };
-    if (!r.items.length) return `<div class="card" data-tone="warn">Pending. ${r.why}<div class="actions"><button data-drop="${m.id}">Dismiss</button></div></div>`;
+    if (m.ai && !u && (!r.items.length || r.items.some((i) => !i.type))) {
+      const aiItems = safeJsonParse<Item[] | null>(m.ai, null);
+      if (Array.isArray(aiItems) && aiItems.length) r = { items: aiItems, why: '' };
+    }
+    if (!r.items.length) return `<div class="card" data-tone="warn">Pending. ${c.esc(r.why)}<div class="actions"><button data-drop="${m.id}">Dismiss</button></div></div>`;
     const draftTone = entryTone(r.items[0]?.type ?? '') || 'info';
     return `<div class="card" data-tone="${draftTone}" data-msg="${m.id}">${twice(m, r.items) ? '<small>⚠ You saved the same amount a few minutes ago.</small>' : ''}${r.items.map((i) => {
       // similar names: leave blank so the user chooses
-      const like = persons.filter((x) => x.name.toLowerCase().startsWith((i.person ?? '').toLowerCase()));
-      const exact = like.find((x) => x.name.toLowerCase() === i.person?.toLowerCase());
+      const needle = (i.person ?? '').trim().toLowerCase();
+      const like = needle ? persons.filter((x) => x.name.toLowerCase().startsWith(needle)) : [];
+      const exact = needle ? like.find((x) => x.name.toLowerCase() === needle) : undefined;
       const person = exact?.name ?? (like.length > 1 ? '' : i.person ?? '');
       const udhaar = i.person !== undefined || UDHAAR_TYPES.includes(i.type);
       const matchedCat = kinds.find((k) => k.name.toLowerCase() === (i.category || '').toLowerCase());
@@ -187,13 +192,22 @@ export async function chat(screen: HTMLElement, c: Ctx) {
       accStrip.querySelector('.balances')!.append(toggle);
       show();
     }
-    accStrip.querySelectorAll<HTMLElement>('[data-acc]').forEach((li) => (li.onclick = () => accountSheet(Number(li.dataset.acc), c)));
+    accStrip.querySelectorAll<HTMLElement>('[data-acc]').forEach((li) => {
+      const openAcc = () => accountSheet(Number(li.dataset.acc), c);
+      li.onclick = openAcc;
+      li.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openAcc();
+        }
+      };
+    });
   }
 
-  screen.innerHTML = `${pending ? `<small>${pending} pending</small>` : ''}${aiError ? `<small>${c.esc(aiError)}</small>` : ''}
+  screen.innerHTML = `${pending ? `<small>${pending} pending</small>` : ''}${aiError ? `<div class="ai-err-row" role="alert"><small class="error">${c.esc(aiError)}</small><button type="button" id="aiRetry">Retry</button></div>` : ''}
     ${messages.map((m) => `<div class="chat-item"><p class="bubble mine">${c.esc(m.text)}</p>${reply(m)}</div>`).join('')
       || '<p class="bubble">Try: “Paid 500 cash for petrol”.</p>'}
-    <button id="allok">Confirm all AI entries</button>
+    <button id="allok" hidden>Confirm all AI entries</button>
     ${c.now().slice(11, 13) >= '18' && todays.length ? `<div class="card" data-tone="vault">Today: ${todays.length} entries, <b class="tone-amt">${c.rs(todays.reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0))}</b> spent.</div>` : ''}
     <div class="chips">${chips.map((x) => `<button data-chip="${c.esc(x)}">${c.esc(x)}</button>`).join('')}</div>
     <datalist id="past">${chips.map((x) => `<option value="${c.esc(x)}">`).join('')}</datalist>
@@ -224,10 +238,12 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     }, 120);
   });
   $('add').onclick = c.add;
+  const aiRetry = screen.querySelector<HTMLButtonElement>('#aiRetry');
+  if (aiRetry) aiRetry.onclick = () => { retry(); c.refresh(); };
   const fromAi = messages.filter((m) => m.status === 'pending' && m.ai)
-    .map((m) => screen.querySelector<HTMLButtonElement>(`[data-ok="${m.id}"]`)).filter(Boolean);
-  $('allok').hidden = fromAi.length < 2;
-  $('allok').onclick = () => fromAi.forEach((b) => b!.click());
+    .map((m) => screen.querySelector<HTMLButtonElement>(`[data-ok="${m.id}"]`)).filter((b): b is HTMLButtonElement => Boolean(b));
+  const allOkBtn = screen.querySelector<HTMLButtonElement>('#allok')!;
+  allOkBtn.hidden = fromAi.length < 2;
 
   const syncSub = (set: Element, chosenSub = '') => {
     const type = (set as HTMLElement).dataset.type ?? '';
@@ -287,8 +303,10 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     set.querySelector('.from')!.textContent = spentLabel[type];
     const list = set.querySelector<HTMLSelectElement>('.cat')!;
     const chosen = list.value;
-    list.replaceChildren(...[...cats.filter((n) => fits(n, type)), 'Other'].filter((n, i, a) => a.indexOf(n) === i)
-      .map((n) => new Option(n, n, false, n === chosen)));
+    const guess = (set as HTMLElement).dataset.guess ?? '';
+    const keepGuess = guess && !allNames.includes(guess) ? [guess] : [];
+    const opts = [...new Set([...cats.filter((n) => fits(n, type)), ...keepGuess, 'Other'])];
+    list.replaceChildren(...opts.map((n) => new Option(allNames.includes(n) ? n : `${n} (new)`, n, false, n === chosen)));
     syncSub(set);
   });
   screen.querySelectorAll<HTMLButtonElement>('.chips [data-type]').forEach((b) => b.addEventListener('click', () => b.parentElement!.querySelectorAll('button')
@@ -322,9 +340,9 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     ]);
     await c.refresh();
   });
-  on('[data-ok]', async (b) => {
+  const saveCard = async (b: HTMLButtonElement): Promise<boolean> => {
     const cardEl = b.closest('[data-msg]');
-    if (!cardEl) return;
+    if (!cardEl) return false;
     const set: { statement: string; values: unknown[] }[] = [];
     for (const f of cardEl.querySelectorAll('fieldset')) {
       const v = (cls: string) => f.querySelector<HTMLInputElement>('.' + cls)!.value;
@@ -333,11 +351,17 @@ export async function chat(screen: HTMLElement, c: Ctx) {
       const isUdhaar = UDHAAR_TYPES.includes(type ?? '');
       const from = ['expense', 'fee', 'transfer', 'lend', 'repay'].includes(type!) ? Number(v('acc')) : null;
       const to = type === 'transfer' ? Number(v('dest')) : ['income', 'refund', 'receive', 'borrow'].includes(type!) ? Number(v('acc')) : null;
-      if (!type || !(amount > 0) || from === to) return uiSay('Choose a type, an amount and two different accounts for transfers.');
+      if (!type || !Number.isFinite(amount) || !(amount > 0) || from === to) {
+        await uiSay('Choose a type, an amount and two different accounts for transfers.');
+        return false;
+      }
       const sub = f.querySelector<HTMLSelectElement>('.subcat')?.value ?? '';
       const category = ['expense', 'income', 'refund'].includes(type) ? (sub || v('cat')) : null;
       const person = isUdhaar ? (f.querySelector<HTMLInputElement>('.person')?.value.trim() ?? '') : null;
-      if (isUdhaar && !person) return uiSay('Who is this? Enter the name.');
+      if (isUdhaar && !person) {
+        await uiSay('Who is this? Enter the name.');
+        return false;
+      }
       if (person) set.push({ statement: 'INSERT OR IGNORE INTO people(name) VALUES(?)', values: [person] });
       if (category) {
         set.push({ statement: 'INSERT OR IGNORE INTO categories(name) VALUES(?)', values: [category] });
@@ -354,7 +378,19 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     b.disabled = true;
     set.push({ statement: "UPDATE messages SET status='done' WHERE id=?", values: [Number(b.dataset.ok)] });
     await batch(set);
-    await c.refresh();
+    return true;
+  };
+  on('[data-ok]', async (b) => {
+    if (await saveCard(b)) await c.refresh();
   });
+  allOkBtn.onclick = async () => {
+    allOkBtn.disabled = true;
+    let savedAny = false;
+    for (const btn of fromAi) {
+      if (await saveCard(btn)) savedAny = true;
+    }
+    if (savedAny) await c.refresh();
+    else allOkBtn.disabled = false;
+  };
 }
 

@@ -47,8 +47,26 @@ export async function statsScreen(screen: HTMLElement, c: Ctx) {
 
   const accounts = await all('SELECT * FROM accounts WHERE COALESCE(hidden,0)=0 ORDER BY id');
   const last6 = [-5, -4, -3, -2, -1, 0].map((n) => shift(today.slice(0, 7), n));
-  const lines = accounts.map((a) => last6.map((m) => a.opening + rows.filter((r) => r.date.slice(0, 7) <= m)
-    .reduce((s, r) => s + (r.to_acc === a.id ? r.amount : 0) - (r.from_acc === a.id ? r.amount : 0), 0)));
+  const deltaByAcc = new Map<number, number[]>(accounts.map((a) => [a.id, [0, 0, 0, 0, 0, 0]]));
+  const firstMonth = last6[0];
+  for (const r of rows) {
+    const mo = r.date.slice(0, 7);
+    const bucket = mo <= firstMonth ? 0 : last6.indexOf(mo);
+    if (bucket === -1) continue;
+    if (r.to_acc != null) {
+      const arr = deltaByAcc.get(r.to_acc);
+      if (arr) arr[bucket] += r.amount;
+    }
+    if (r.from_acc != null) {
+      const arr = deltaByAcc.get(r.from_acc);
+      if (arr) arr[bucket] -= r.amount;
+    }
+  }
+  const lines = accounts.map((a) => {
+    const deltas = deltaByAcc.get(a.id)!;
+    let running = a.opening;
+    return deltas.map((d) => (running += d));
+  });
   const high = Math.max(1, ...lines.flat());
   const low = Math.min(0, ...lines.flat());
 
@@ -103,7 +121,7 @@ export async function statsScreen(screen: HTMLElement, c: Ctx) {
     <h2>${year}</h2><div class="bars" ${used.length ? '' : 'hidden'}>${months.map((x) =>
       `<button data-month="${x.m}" aria-label="${x.m} ${c.rs(x.v)}"><i style="height:${Math.max(0, x.v / max) * 100}px"></i>${'JFMAMJJASOND'[Number(x.m.slice(5)) - 1]}</button>`).join('')}</div>
     <p>${used.length ? `Highest: ${used[0].m} (${c.rs(used[0].v)}). Lowest: ${used.at(-1)!.m} (${c.rs(used.at(-1)!.v)}).` : 'No spending this year.'}</p>
-    <h2>Balances, last 6 months</h2><svg viewBox="0 0 300 120" width="100%">${lines.map((l, i) =>
+    <h2>Balances, last 6 months</h2><svg viewBox="0 0 300 120" width="100%" role="img" aria-label="Account balances over the last 6 months">${lines.map((l, i) =>
       `<polyline fill="none" stroke="${COLORS[i % 8]}" stroke-width="3" stroke-dasharray="${['0', '8 5', '2 4'][i % 3]}" points="${l.map((v, x) =>
         `${x * 58 + 5},${115 - ((v - low) / Math.max(1, high - low)) * 110}`).join(' ')}"/>`).join('')}</svg>
     <p>${accounts.map((a, i) => `<span style="color:${COLORS[i % 8]}">●</span> ${c.esc(a.name)} ${c.rs(lines[i][5])}`).join(' ')}</p>

@@ -43,22 +43,35 @@ export async function backup() {
   await run("INSERT OR REPLACE INTO settings VALUES('last_backup',?)", [String(Date.now())]);
 }
 
-export async function restore(file: File): Promise<boolean> {
-  const data = JSON.parse(await file.text());
-  if (data.app !== 'fazee' || data.version !== 1 || !['accounts', 'categories', 'transactions', 'settings'].every((t) => Array.isArray(data[t])))
+export async function restore(file: File | undefined): Promise<boolean> {
+  if (!file) return false;
+  let data: any;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    throw new Error('Could not read backup file. Make sure it is valid JSON.');
+  }
+  if (!data || typeof data !== 'object' || data.app !== 'fazee' || data.version !== 1
+    || !['accounts', 'categories', 'transactions', 'settings'].every((t) => Array.isArray(data[t])))
     throw new Error('This is not a Fazee backup file.');
   if (!await uiConfirm('Replace ALL current data with this backup?')) return false;
   const set: { statement: string; values: unknown[] }[] = [];
   for (const [t, cols] of Object.entries(tables)) {
+    const rows = data[t] ?? [];
+    if (!Array.isArray(rows)) throw new Error(`Invalid "${t}" section in backup file.`);
     set.push({ statement: `DELETE FROM ${t}`, values: [] });
-    for (const row of data[t] ?? []) // older backups lack new tables
+    for (const row of rows) { // older backups lack new tables
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
       set.push({
         statement: `INSERT INTO ${t}(${cols}) VALUES(${cols.map(() => '?')})`,
         values: cols.map((c) => row[c] ?? null),
       });
+    }
   }
   // keep the current schema number, even when restoring an older backup
-  set.push({ statement: "INSERT OR REPLACE INTO settings VALUES('schema',?)", values: [await setting('schema')] });
+  const schema = await setting('schema');
+  if (schema !== undefined && schema !== null)
+    set.push({ statement: "INSERT OR REPLACE INTO settings VALUES('schema',?)", values: [schema] });
   await batch(set); // one transaction: all or nothing
   return true;
 }

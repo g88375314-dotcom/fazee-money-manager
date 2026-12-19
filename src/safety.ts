@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core';
-import { uiSay, uiConfirm } from './ui';
+import { attachOverlayDismiss, uiSay, uiConfirm } from './ui';
 import * as XLSX from 'xlsx';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -13,31 +13,40 @@ export function attachReceipt(tx: number, done: () => void) {
   input.type = 'file';
   input.accept = 'image/*';
   input.onchange = async () => {
-    const image = await createImageBitmap(input.files![0]);
-    const scale = Math.min(1, 1280 / Math.max(image.width, image.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = image.width * scale;
-    canvas.height = image.height * scale;
-    canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
-    await run('INSERT OR REPLACE INTO receipts VALUES(?,?)', [tx, canvas.toDataURL('image/jpeg', 0.7)]);
-    done();
+    const file = input.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) return uiSay('Please choose an image file.');
+    try {
+      const image = await createImageBitmap(file);
+      const scale = Math.min(1, 1280 / Math.max(image.width, image.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
+      await run('INSERT OR REPLACE INTO receipts VALUES(?,?)', [tx, canvas.toDataURL('image/jpeg', 0.7)]);
+      done();
+    } catch {
+      uiSay('Could not read that image. Please try another file.');
+    }
   };
   input.click();
 }
 
 export async function viewReceipt(tx: number, changed: () => void) {
   const [r] = await all('SELECT data FROM receipts WHERE tx=?', [tx]);
-  if (!r) return attachReceipt(tx, changed);
+  if (!r || typeof r.data !== 'string' || !r.data.startsWith('data:image/')) return attachReceipt(tx, changed);
   const view = document.createElement('div');
   view.className = 'overlay';
-  view.innerHTML = '<img alt="Receipt"><button>Close</button><button>Remove</button>';
+  view.innerHTML = '<img alt="Receipt"><div class="actions"><button class="primary">Close</button><button class="danger">Remove</button></div>';
   view.querySelector('img')!.src = r.data;
+  const closeView = attachOverlayDismiss(view, () => view.remove());
   const [close, remove] = view.querySelectorAll('button');
-  close.onclick = () => view.remove();
+  close.onclick = closeView;
   remove.onclick = async () => {
     if (!await uiConfirm('Remove this receipt?')) return;
     await run('DELETE FROM receipts WHERE tx=?', [tx]);
-    view.remove();
+    closeView();
+    changed();
   };
   document.body.append(view);
 }
@@ -87,33 +96,51 @@ const getLock = async () => (await SecureStorage.get('lock')) as Lock | null;
 const hash = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))),
   (b) => b.toString(16).padStart(2, '0')).join('');
 
-export async function unlock() {
+export async function unlock(allowCancel = false): Promise<boolean> {
   const lock = await getLock();
-  if (!lock || document.getElementById('lock')) return;
+  if (!lock || document.getElementById('lock')) return true;
   const view = document.createElement('div');
   view.id = 'lock';
   view.className = 'overlay';
-  view.innerHTML = `<h2>Fazee is locked</h2><input type="password" placeholder="PIN or recovery code">
-    <button>Unlock</button>${lock.finger ? '<button>Use fingerprint</button>' : ''}`;
+  view.setAttribute('role', 'dialog');
+  view.setAttribute('aria-modal', 'true');
+  view.setAttribute('aria-label', 'App lock');
+  view.innerHTML = `<h2>Fazee is locked</h2><input type="password" inputmode="numeric" placeholder="PIN or recovery code" aria-label="PIN or recovery code">
+    <small id="lockerr" class="error" role="alert" aria-live="polite"></small>
+    <div class="actions"><button class="primary" id="lockok">Unlock</button>${lock.finger ? '<button id="lockbio">Use fingerprint</button>' : ''}${allowCancel ? '<button id="lockcancel">Cancel</button>' : ''}</div>`;
   document.body.append(view);
-  return new Promise<void>((open) => {
+  return new Promise<boolean>((open) => {
     const input = view.querySelector('input')!;
-    const [ok, finger] = view.querySelectorAll('button');
+    const err = view.querySelector<HTMLElement>('#lockerr')!;
+    const ok = view.querySelector<HTMLButtonElement>('#lockok')!;
+    const finger = view.querySelector<HTMLButtonElement>('#lockbio');
+    const cancel = view.querySelector<HTMLButtonElement>('#lockcancel');
     let fails = 0;
-    const done = () => { view.remove(); open(); };
+    const done = (unlocked: boolean) => { view.remove(); open(unlocked); };
     ok.onclick = async () => {
-      const entered = await hash(lock.salt + input.value.trim());
-      if (entered === lock.pin) return done();
+      const value = input.value.trim();
+      if (!value) { err.textContent = 'Enter your PIN or recovery code.'; return; }
+      const entered = await hash(lock.salt + value);
+      if (entered === lock.pin) return done(true);
       if (entered === lock.recovery) {
         await SecureStorage.remove('lock');
         uiSay('Lock removed. Your data is safe. Set a new PIN in More.');
-        return done();
+        return done(true);
       }
       input.value = '';
-      if (++fails >= 5) { ok.disabled = true; setTimeout(() => (ok.disabled = false), 30000); }
+      if (++fails >= 5) {
+        err.textContent = 'Too many wrong attempts. Please wait 30 seconds.';
+        ok.disabled = true;
+        setTimeout(() => { ok.disabled = false; err.textContent = ''; }, 30000);
+      } else {
+        err.textContent = 'Wrong PIN. Try again.';
+      }
     };
+    input.onkeydown = (e) => { if (e.key === 'Enter' && !ok.disabled) ok.click(); };
+    if (cancel) cancel.onclick = () => done(false);
+    input.focus();
     if (finger && Capacitor.isNativePlatform()) {
-      finger.onclick = () => BiometricAuth.authenticate({ reason: 'Unlock Fazee', cancelTitle: 'Use PIN' }).then(done, () => {});
+      finger.onclick = () => BiometricAuth.authenticate({ reason: 'Unlock Fazee', cancelTitle: 'Use PIN' }).then(() => done(true), () => {});
       finger.click();
     } else if (finger) {
       finger.remove();
@@ -135,7 +162,7 @@ export async function safetySettings(screen: HTMLElement, toast: (t: string) => 
   el('excel').onclick = () => exportExcel(el('xfrom').value, el('xto').value).catch((e) => toast('Export not shared: ' + e.message));
   if (lock) {
     el('nolock').onclick = async () => {
-      await unlock(); // confirm the owner first
+      if (!await unlock(true)) return; // confirm the owner first
       await SecureStorage.remove('lock');
       await refresh();
     };

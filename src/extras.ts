@@ -2,12 +2,13 @@ import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { icons } from './icons';
 import { all, run } from './db';
-import { uiConfirm, uiPrompt, uiSay } from './ui';
+import { attachOverlayDismiss, uiConfirm, uiPrompt, uiSay } from './ui';
 
 type Fmt = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string; balances: () => Promise<any[]>; refresh: () => Promise<void> };
 
 export async function editBalance(id: number, c: Fmt) {
   const a = (await c.balances()).find((x) => x.id === id);
+  if (!a) return uiSay('That account is hidden or no longer exists.');
   const typed = await uiPrompt(`New amount in ${a.name}`, String(a.balance / 100));
   if (typed === null) return;
   const amount = Math.round(Number(typed.replace(/,/g, '') || NaN) * 100);
@@ -20,6 +21,7 @@ export async function editBalance(id: number, c: Fmt) {
 
 export async function accountSheet(id: number, c: Fmt) {
   const a = (await c.balances()).find((x) => x.id === id);
+  if (!a) return uiSay('That account is hidden or no longer exists.');
   const rows = await all(`SELECT t.*, g.name category, p.name person FROM transactions t
     LEFT JOIN categories g ON g.id=t.category_id LEFT JOIN people p ON p.id=t.person_id
     WHERE t.deleted=0 AND (t.from_acc=? OR t.to_acc=?) ORDER BY t.date DESC`, [id, id]);
@@ -35,8 +37,9 @@ export async function accountSheet(id: number, c: Fmt) {
     <div class="actions"><button class="primary edit">${icons.pencil} Edit amount</button><button class="close">Close</button></div>
     ${rows.slice(0, 100).map((r) => `<div class="card" data-tone="${r.to_acc === id ? 'pos' : 'neg'}"><b class="tone-amt">${r.to_acc === id ? '+' : '−'}${c.rs(r.amount)}</b> ${r.type}
       ${c.esc(r.person ?? r.category ?? '')}<small>${r.date.replace('T', ' ')} ${c.esc(r.comment)}</small></div>`).join('') || '<p>No history yet.</p>'}`;
-  view.querySelector<HTMLButtonElement>('.close')!.onclick = () => view.remove();
-  view.querySelector<HTMLButtonElement>('.edit')!.onclick = async () => { view.remove(); await editBalance(id, c); };
+  const closeView = attachOverlayDismiss(view, () => view.remove());
+  view.querySelector<HTMLButtonElement>('.close')!.onclick = closeView;
+  view.querySelector<HTMLButtonElement>('.edit')!.onclick = async () => { closeView(); await editBalance(id, c); };
   document.body.append(view);
 }
 
@@ -46,7 +49,7 @@ export async function notesScreen(screen: HTMLElement, c: Fmt) {
     <div class="actions"><button class="primary" id="add">Save note</button></div>
     ${notes.map((n) => `<div class="card"><p>${c.esc(n.text)}</p>
       <div class="row"><span><small>${n.updated.replace('T', ' ')}</small></span>
-      <button class="icon-btn sm" data-edit="${n.id}" title="Edit note" aria-label="Edit note">${icons.pencil}</button></div></div>`).join('')}`;
+      <button class="icon-btn sm" data-edit="${n.id}" title="Edit note" aria-label="Edit note">${icons.pencil}</button></div></div>`).join('') || '<p class="muted-note">No saved notes yet.</p>'}`;
   const area = screen.querySelector('textarea')!;
   area.value = localStorage.getItem('note') ?? '';
   area.oninput = () => localStorage.setItem('note', area.value);
@@ -64,18 +67,19 @@ export async function notesScreen(screen: HTMLElement, c: Fmt) {
     view.innerHTML = `<h2>Edit note</h2><label>Note<textarea name="text" rows="5">${c.esc(n.text)}</textarea></label>
       <div class="actions"><button class="primary ok">Save</button><button class="no">Cancel</button>
       <button class="drop danger">${icons.trash} Delete</button></div>`;
-    view.querySelector<HTMLButtonElement>('.no')!.onclick = () => view.remove();
+    const closeView = attachOverlayDismiss(view, () => view.remove());
+    view.querySelector<HTMLButtonElement>('.no')!.onclick = closeView;
     view.querySelector<HTMLButtonElement>('.ok')!.onclick = async () => {
       const text = view.querySelector<HTMLTextAreaElement>('textarea')!.value.trim();
       if (!text) return;
       await run('UPDATE notes SET text=?, updated=? WHERE id=?', [text, c.now(), n.id]);
-      view.remove();
+      closeView();
       await c.refresh();
     };
     view.querySelector<HTMLButtonElement>('.drop')!.onclick = async () => {
       if (!(await uiConfirm('Delete this note?'))) return;
       await run('DELETE FROM notes WHERE id=?', [n.id]);
-      view.remove();
+      closeView();
       await c.refresh();
     };
     document.body.append(view);

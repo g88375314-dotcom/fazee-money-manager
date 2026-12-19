@@ -2,7 +2,7 @@ import { all, batch, run } from './db';
 import { nextSalary, period, status } from './budget';
 import { icons } from './icons';
 import { sheet } from './udhaar';
-import { uiConfirm, uiPrompt, uiSay } from './ui';
+import { attachOverlayDismiss, uiConfirm, uiPrompt, uiSay } from './ui';
 
 type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string; refresh: () => Promise<void> };
 const open = new Set<string>(['total']);
@@ -17,11 +17,11 @@ const roundBudget = (paisaAmt: number) => {
   return Math.max(step, Math.round(rs / step) * step) * 100;
 };
 
-export async function budgetTree(box: HTMLElement, c: Ctx) {
+export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: Awaited<ReturnType<typeof status>>) {
   const today = c.now().slice(0, 10);
   const { day, from, to } = await period(today);
   const cats = await all("SELECT id, name, parent, hidden FROM categories WHERE COALESCE(kind,'')!='income' ORDER BY name");
-  const budgets = await status(today);
+  const budgets = prefetchedBudgets ?? await status(today);
   const live = budgets.filter((b) => b.active);
   const upcoming = budgets.filter((b) => b.upcoming);
   const own = (id: number | null) => live.find((b) => b.category_id === id);
@@ -302,7 +302,7 @@ export async function budgetTree(box: HTMLElement, c: Ctx) {
     await c.refresh();
   });
 
-  on('open', async (key) => { open.has(key) ? open.delete(key) : open.add(key); await budgetTree(box, c); });
+  on('open', async (key) => { open.has(key) ? open.delete(key) : open.add(key); await budgetTree(box, c, budgets); });
   on('add', (value) => {
     const parent = Number(value) || null;
     const view = document.createElement('div');
@@ -316,8 +316,9 @@ export async function budgetTree(box: HTMLElement, c: Ctx) {
         <button class="no">Cancel</button>
       </div>`;
     document.body.append(view);
+    const closeView = attachOverlayDismiss(view, () => view.remove());
     const get = (n: string) => view.querySelector<HTMLInputElement>(`[name=${n}]`)!.value.trim();
-    view.querySelector<HTMLButtonElement>('.no')!.onclick = () => view.remove();
+    view.querySelector<HTMLButtonElement>('.no')!.onclick = closeView;
 
     const saveCat = async (withAmount: boolean) => {
       const name = get('name');
@@ -342,7 +343,7 @@ export async function budgetTree(box: HTMLElement, c: Ctx) {
       }
       await batch(ops);
       open.add('c' + (parent ?? cat.id));
-      view.remove();
+      closeView();
       await c.refresh();
     };
 

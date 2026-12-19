@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { icons } from './icons';
-import { entryTone, spentLabel, uiConfirm, uiSay } from './ui';
+import { attachOverlayDismiss, entryTone, spentLabel, uiConfirm, uiSay } from './ui';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { all, batch, run } from './db';
 import { readUdhaar } from './lend';
@@ -11,9 +11,11 @@ const A = '(\\d[\\d,]*k?)';
 const N = '([\\p{L}]+)';
 const paisa = (s: string) => Math.round(parseFloat(s.replace(/,/g, '')) * (/k$/i.test(s) ? 1000 : 1) * 100);
 
-export async function parseUdhaar(message: string, created: string): Promise<Item[] | null> {
+export async function parseUdhaar(message: string, created: string, prefetchedAccs?: { id: number; name: string }[]): Promise<Item[] | null> {
   const [text, date] = takeDate(message, created);
-  const accRows = await all('SELECT id, name FROM accounts WHERE COALESCE(hidden,0)=0 ORDER BY LENGTH(name) DESC');
+  const accRows = prefetchedAccs
+    ? [...prefetchedAccs].sort((a, b) => b.name.length - a.name.length)
+    : await all('SELECT id, name FROM accounts WHERE COALESCE(hidden,0)=0 ORDER BY LENGTH(name) DESC');
   const own = accRows.find((a) => text.toLowerCase().includes(a.name.toLowerCase()));
   const acc: number = own?.id ?? (/\b(cash|naqd)\b/i.test(text) ? 2 : /\bemergency\b/i.test(text) ? 3 : 1);
   const clean = text.replace(/\b(rs|cash|bank|naqd)\b\.?/gi, '').replace(/\s+/g, ' ').trim();
@@ -58,7 +60,8 @@ export function sheet(html: string) {
   const view = document.createElement('div');
   view.className = 'overlay';
   view.innerHTML = html + '<div class="actions"><button class="primary ok">Save</button><button class="no">Cancel</button></div>';
-  view.querySelector<HTMLButtonElement>('.no')!.onclick = () => view.remove();
+  const closeView = attachOverlayDismiss(view, () => view.remove());
+  view.querySelector<HTMLButtonElement>('.no')!.onclick = closeView;
   document.body.append(view);
   return view;
 }
@@ -78,7 +81,7 @@ export async function editEntry(r: any, c: Pick<Ctx, 'esc' | 'refresh'>) {
   view.querySelector<HTMLButtonElement>('.ok')!.onclick = async () => {
     const amount = Math.round(Number(get('amount')!.replace(/,/g, '')) * 100);
     const name = get('person');
-    if (!(amount > 0) || name === '' || !get('date')) return uiSay('Check the amount, name and date.');
+    if (!Number.isFinite(amount) || !(amount > 0) || name === '' || !get('date')) return uiSay('Check the amount, name and date.');
     const acc = get('acc') ? Number(get('acc')) : null;
     if (name) await run('INSERT OR IGNORE INTO people(name) VALUES(?)', [name]);
     await run(`UPDATE transactions SET amount=?, date=?, from_acc=?, to_acc=?,
@@ -143,7 +146,7 @@ export async function udhaarScreen(screen: HTMLElement, c: Ctx) {
         <div class="actions">${actions(r)}</div></div>`;
       }).join('') || '<small>No udhaar entries yet.</small>'}</details>
     <details class="card" data-tone="warn"><summary>Due dates</summary>${list.filter((p) => p.net).map((p) =>
-      `<label>${c.esc(p.name)}<input type="date" data-due="${p.id}" value="${p.due ?? ''}"></label>`).join('')}</details>`;
+      `<label>${c.esc(p.name)}<input type="date" data-due="${p.id}" value="${p.due ?? ''}"></label>`).join('') || '<small>No open balances to set reminders for.</small>'}</details>`;
 
   const value = (id: string) => screen.querySelector<HTMLInputElement>('#' + id)!.value.trim();
   const on = (sel: string, fn: (b: HTMLButtonElement) => unknown) =>
@@ -162,7 +165,7 @@ export async function udhaarScreen(screen: HTMLElement, c: Ctx) {
   on('#save', async () => {
     const name = value('person');
     const amount = Math.round(Number(value('amount').replace(/,/g, '')) * 100);
-    if (!name || !(amount > 0)) return uiSay('Enter a person and an amount.');
+    if (!name || !Number.isFinite(amount) || !(amount > 0)) return uiSay('Enter a person and an amount.');
     await insert(value('type'), amount, Number(value('acc')), name, null);
     await c.refresh();
   });
@@ -178,16 +181,9 @@ export async function udhaarScreen(screen: HTMLElement, c: Ctx) {
       await c.refresh();
     };
   });
-  on('[data-edit]', (b) => editEntry(rows.find((r) => r.id === Number(b.dataset.edit)), c));
-  on('[data-del]', async (b) => {
-    if (!await uiConfirm('Delete this entry? Linked payments are kept.')) return;
-    const row = rows.find((r) => r.id === Number(b.dataset.del));
-    await run('UPDATE transactions SET deleted=1 WHERE id=?', [b.dataset.del]);
-    if (row?.message_id) {
-      const rest = await all('SELECT 1 FROM transactions WHERE message_id=? AND deleted=0 LIMIT 1', [row.message_id]);
-      if (!rest.length) await run("UPDATE messages SET status='dismissed' WHERE id=?", [row.message_id]);
-    }
-    await c.refresh();
+  on('[data-edit]', (b) => {
+    const row = rows.find((r) => r.id === Number(b.dataset.edit));
+    if (row) editEntry(row, c);
   });
   screen.querySelectorAll<HTMLInputElement>('[data-due]').forEach((i) => (i.onchange = async () => {
     const p = list.find((x) => x.id === Number(i.dataset.due));

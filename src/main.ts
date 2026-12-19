@@ -4,9 +4,10 @@ import { backup, restore } from './backup';
 import { chat } from './chat';
 import { icons } from './icons';
 import { entryTone, uiConfirm, uiPrompt, uiSay, spentLabel } from './ui';
-import { backButton, dictionary, editBalance, notesScreen } from './extras';
+import { backButton, dictionary, notesScreen } from './extras';
 import { setAccounts } from './parser';
 import { editEntry, sheet } from './udhaar';
+import { debounce, esc, formatRs as rs, localNow as now, parsePaisa as paisa, rafThrottle, safeJsonParse } from './utils';
 import { backupDue, safetySettings, unlock, viewReceipt } from './safety';
 import { aiSettings, readPending, retry } from './ai';
 import { statsScreen } from './stats';
@@ -30,10 +31,6 @@ import {
 } from './wallpaper';
 
 const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
-const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-const rs = (p: number) => 'Rs ' + (p / 100).toLocaleString('en-PK');
-const paisa = (s: string) => Math.round(Number(s.replace(/,/g, '').trim() || NaN) * 100);
-const now = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 const options = (rows: any[], selected?: number) =>
   rows.map((r) => `<option value="${r.id}" ${r.id === selected ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
 
@@ -147,13 +144,14 @@ const spentName = (t: string) => ({ lend: 'Lent', receive: 'Got back', borrow: '
 const editRow = (row: any) => ['correction', 'lend', 'receive', 'borrow', 'repay'].includes(row.type)
   ? editEntry(row, { esc, refresh: render }) : form(row);
 
-async function updateHeaderRing() {
+async function updateHeaderRing(): Promise<Awaited<ReturnType<typeof budgetStatus>> | undefined> {
   const ringBtn = $<HTMLButtonElement>('budgetRing');
   if (!(await setting('setup'))) {
     ringBtn.hidden = true;
-    return;
+    return undefined;
   }
-  const active = (await budgetStatus(now().slice(0, 10))).filter((b) => b.active);
+  const allBudgets = await budgetStatus(now().slice(0, 10));
+  const active = allBudgets.filter((b) => b.active);
   const overall = active.find((b) => !b.category_id);
   const used = overall ? overall.used : active.reduce((s, b) => s + b.used, 0);
   const limit = overall ? overall.limit : active.reduce((s, b) => s + b.limit, 0);
@@ -164,6 +162,7 @@ async function updateHeaderRing() {
   const offset = circ * (1 - clamped / 100);
   const cls = pct > 100 ? 'over' : pct >= 80 ? 'warn' : '';
   ringBtn.hidden = false;
+  ringBtn.setAttribute('aria-label', `Budget: ${rs(used)} used${limit > 0 ? ' of ' + rs(limit) : ''}`);
   ringBtn.innerHTML = `<span class="ring-meta"><b>${rs(used)}</b><span>${limit > 0 ? 'of ' + rs(limit) : 'No budget'}</span></span>
     <svg class="ring-svg" viewBox="0 0 36 36" aria-hidden="true">
       <circle class="ring-track" cx="18" cy="18" r="${r}"/>
@@ -171,6 +170,7 @@ async function updateHeaderRing() {
       <text class="ring-pct" x="18" y="21" text-anchor="middle">${pct}%</text>
     </svg>`;
   ringBtn.onclick = () => { tab = 'budget'; render(); };
+  return allBudgets;
 }
 
 async function draw() {
@@ -180,7 +180,7 @@ async function draw() {
   $<HTMLElement>('title').innerHTML = `<span class="brand-lockup">${icons.logo}<span class="brand-text"><b>Fazee</b><span>${esc(titleSub)}</span></span></span>`;
   document.querySelectorAll<HTMLButtonElement>('nav button').forEach((b) =>
     b.setAttribute('aria-current', String(b.dataset.id === tab ? 'page' : false)));
-  await updateHeaderRing();
+  const cachedBudgets = await updateHeaderRing();
   applyChatBg(getChatBgCfg(), chatBgUrl, tab, isDark());
   if (!(await setting('setup'))) {
     accStrip.hidden = true;
@@ -214,8 +214,9 @@ async function draw() {
       <div id="list" aria-live="polite"></div>`;
     $('back').onclick = () => { tab = 'chat'; render(); };
     const list = () => {
-      const shown = rows.filter((r) => (!filter || r.type === filter) &&
-        `${r.category} ${r.person} ${r.comment} ${r.source} ${r.target} ${r.amount / 100} ${r.date}`.toLowerCase().includes(search.toLowerCase()));
+      const needle = search.trim().toLowerCase();
+      const shown = rows.filter((r) => (!filter || r.type === filter) && (!needle ||
+        [r.category, r.person, r.comment, r.source, r.target, r.amount / 100, r.date].filter(Boolean).join(' ').toLowerCase().includes(needle)));
       let day = '';
       $('list').innerHTML = shown.slice(0, limit).map((r) => {
         const head = r.date.slice(0, 10) === day ? '' : `<h2>${new Date((day = r.date.slice(0, 10)) + 'T12:00')
@@ -245,18 +246,20 @@ async function draw() {
         toast('Deleted ', () => run('UPDATE transactions SET deleted=0 WHERE id=?', [row.id]));
       }));
     };
-    $('q').oninput = () => { search = $('q').value; list(); };
+    const debouncedList = debounce(() => list(), 150);
+    $('q').oninput = () => { search = $('q').value; debouncedList(); };
     $('f').onchange = () => { filter = $('f').value; list(); };
     list();
   } else if (tab === 'udhaar') {
     await udhaarScreen(screen, { esc, rs, now, refresh: render });
   } else if (tab === 'budget') {
-    await budgetScreen(screen, { esc, rs, now, refresh: render });
+    await budgetScreen(screen, { esc, rs, now, refresh: render }, cachedBudgets);
   } else if (tab === 'stats') {
     await statsScreen(screen, { esc, rs, now, refresh: render });
   } else if (tab === 'notes') {
     await notesScreen(screen, { esc, rs, now, balances, refresh: render });
   } else if (tab === 'more') {
+    const accs = await balances();
     const cats = await all('SELECT * FROM categories ORDER BY hidden, name');
     const topCats = cats.filter((c) => !c.parent);
     const glass = getGlass();
@@ -391,7 +394,7 @@ async function draw() {
       </details>
       <details class="card"><summary>Accounts</summary>
         <div class="actions"><button id="newacc">${icons.plus} Add account</button></div>
-        ${(await balances()).map((a) => `<div class="card row"><span>${esc(a.name)}<br><b>${rs(a.balance)}</b></span>
+        ${accs.map((a) => `<div class="card row"><span>${esc(a.name)}<br><b>${rs(a.balance)}</b></span>
           <button class="icon-btn sm" data-accedit="${a.id}" title="Edit account" aria-label="Edit account">${icons.pencil}</button></div>`).join('')}
       </details>
       <details class="card"><summary>Categories</summary>
@@ -453,6 +456,7 @@ async function draw() {
       applyChatBg(bgCfg, chatBgUrl, tab, isDark(theme));
     };
     const commitBg = () => { saveChatBgCfg(bgCfg); syncBgUI(); };
+    const commitBgLive = rafThrottle(commitBg);
     syncBgUI();
 
     bgFile.onchange = async () => {
@@ -477,12 +481,12 @@ async function draw() {
       toast('Background image removed');
     };
     bgEnabled.onchange = () => { bgCfg.enabled = bgEnabled.checked; commitBg(); };
-    bgBlur.oninput = () => { bgCfg.blur = Number(bgBlur.value); commitBg(); };
-    bgDim.oninput = () => { bgCfg.dim = Number(bgDim.value); commitBg(); };
-    bgOpacity.oninput = () => { bgCfg.opacity = Number(bgOpacity.value); commitBg(); };
-    bgBright.oninput = () => { bgCfg.brightness = Number(bgBright.value); commitBg(); };
-    bgSat.oninput = () => { bgCfg.saturation = Number(bgSat.value); commitBg(); };
-    bgZoom.oninput = () => { bgCfg.zoom = Number(bgZoom.value); commitBg(); };
+    bgBlur.oninput = () => { bgCfg.blur = Number(bgBlur.value); commitBgLive(); };
+    bgDim.oninput = () => { bgCfg.dim = Number(bgDim.value); commitBgLive(); };
+    bgOpacity.oninput = () => { bgCfg.opacity = Number(bgOpacity.value); commitBgLive(); };
+    bgBright.oninput = () => { bgCfg.brightness = Number(bgBright.value); commitBgLive(); };
+    bgSat.oninput = () => { bgCfg.saturation = Number(bgSat.value); commitBgLive(); };
+    bgZoom.oninput = () => { bgCfg.zoom = Number(bgZoom.value); commitBgLive(); };
     screen.querySelectorAll<HTMLButtonElement>('[data-bgtint]').forEach((b) => (b.onclick = () => {
       bgCfg.tint = b.dataset.bgtint as ChatBgTint;
       commitBg();
@@ -521,8 +525,9 @@ async function draw() {
       applyAppearance(cfg, theme, paletteId, customHex);
       paintBgTarget(bgPrevImg, bgPrevVeil, bgCfg, chatBgUrl, isDark(theme), true);
     };
+    const updateAppearanceLive = rafThrottle(updateAppearance);
     gOn.onchange = updateAppearance;
-    gLvl.oninput = updateAppearance;
+    gLvl.oninput = updateAppearanceLive;
     screen.querySelectorAll<HTMLButtonElement>('[data-theme]').forEach((b) => (b.onclick = () => {
       theme = b.dataset.theme as ThemeMode;
       screen.querySelectorAll<HTMLButtonElement>('[data-theme]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
@@ -535,7 +540,7 @@ async function draw() {
     cInput.oninput = () => {
       customHex = cInput.value.toLowerCase();
       paletteId = 'custom';
-      updateAppearance();
+      updateAppearanceLive();
     };
     cBtn.onclick = () => {
       paletteId = 'custom';
@@ -544,13 +549,19 @@ async function draw() {
 
     $('backup').onclick = () => backup().catch((e) => toast('Backup not shared: ' + e.message));
     $('file').onchange = async () => {
-      if (await restore($('file').files![0])) { await render(); toast('Restored'); }
+      const f = $('file').files?.[0];
+      $('file').value = '';
+      if (!f) return;
+      try {
+        if (await restore(f)) { await render(); toast('Restored'); }
+      } catch (e: any) {
+        toast(e?.message ?? 'Could not restore backup.');
+      }
     };
     $('newin').onclick = async () => {
       const n = (await uiPrompt('Income source name'))?.trim();
       if (n) { await run("INSERT OR IGNORE INTO categories(name,kind) VALUES(?,'income')", [n]); await render(); }
     };
-    const accs = await balances();
     screen.querySelectorAll<HTMLButtonElement>('[data-accedit]').forEach((b) => (b.onclick = () => {
       const a = accs.find((x) => x.id === Number(b.dataset.accedit));
       if (!a) return;
@@ -636,8 +647,6 @@ async function draw() {
     await aiSettings(screen, toast);
     await safetySettings(screen, toast, render);
     await dictionary(screen, { esc, rs, now, balances, refresh: render });
-  } else {
-    screen.innerHTML = '<p class="empty">Arrives in a later stage.</p>';
   }
 }
 
@@ -669,7 +678,7 @@ async function form(old?: any) {
   const cats = await all('SELECT * FROM categories WHERE hidden=0 OR id=? ORDER BY name', [old?.category_id ?? 0]);
   const oldCat = cats.find((c) => c.id === old?.category_id);
   const oldParent = oldCat?.parent ? cats.find((c) => c.id === oldCat.parent) : oldCat;
-  const draft = old ? null : JSON.parse(localStorage.getItem('draft') ?? 'null');
+  const draft = old ? null : safeJsonParse<any>(localStorage.getItem('draft'), null);
   const d = draft ?? {
     type: old?.type ?? 'expense', amount: old ? String(old.amount / 100) : '',
     acc: String(old?.from_acc ?? old?.to_acc ?? 1), to: String(old?.to_acc ?? 2),

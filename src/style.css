@@ -245,7 +245,7 @@ body {
   display: flex;
   flex-direction: column;
   color: var(--ink);
-  font: 15px/1.5 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  font: 0.9375rem/1.5 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   background:
     radial-gradient(circle at 12% 0%, var(--mesh-1), transparent 46%),
     radial-gradient(circle at 90% 94%, var(--mesh-3), transparent 48%),
@@ -513,7 +513,7 @@ header {
   box-shadow: var(--shadow);
   color: var(--ink);
   text-align: right;
-  min-height: 40px;
+  min-height: 44px;
   flex-shrink: 0;
 }
 
@@ -747,6 +747,7 @@ html.liquid-glass .bubble.mine {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  overflow-wrap: break-word;
 }
 
 /* Content-driven semantic color accents (subtle, hairline-framed, theme-aware) */
@@ -866,7 +867,7 @@ small {
 }
 
 summary {
-  min-height: 32px;
+  min-height: 44px;
   font-weight: 600;
   cursor: pointer;
   display: flex;
@@ -936,6 +937,11 @@ summary:focus-visible {
   transform: scale(0.97);
 }
 
+.balances li[data-acc]:focus-visible {
+  outline: 2px solid var(--main);
+  outline-offset: 2px;
+}
+
 .balances b {
   display: block;
   font-size: 0.98rem;
@@ -963,6 +969,7 @@ summary:focus-visible {
   border-radius: 16px 16px 16px 6px;
   max-width: 85%;
   line-height: 1.4;
+  overflow-wrap: break-word;
 }
 
 .bubble.mine {
@@ -1305,7 +1312,7 @@ html.liquid-glass main button.sm-chip-btn[aria-pressed='true'] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 16px;
   border-radius: var(--radius-sm);
   border: 1px solid rgba(255, 255, 255, 0.22);
@@ -1316,6 +1323,11 @@ html.liquid-glass main button.sm-chip-btn[aria-pressed='true'] {
   cursor: pointer;
   overflow: hidden;
   box-shadow: 0 4px 14px -3px var(--primary-shadow);
+}
+
+.file-btn:focus-within {
+  outline: 2px solid var(--main);
+  outline-offset: 2px;
 }
 
 .file-btn input[type='file'] {
@@ -1429,6 +1441,22 @@ input[type='file']::file-selector-button {
   display: none;
 }
 
+.ai-err-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--danger-edge);
+  background: var(--danger-bg);
+}
+
+.ai-err-row small {
+  margin: 0;
+  flex: 1;
+}
+
 /* Uniform Liquid Glass button & spacing system */
 button {
   font: inherit;
@@ -1454,7 +1482,7 @@ main button,
 #toast button,
 .overlay button,
 dialog button {
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 16px;
   border: 1px solid var(--btn-border);
   border-radius: var(--radius-sm);
@@ -1564,8 +1592,8 @@ main button.link {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   color: var(--main);
-  min-height: 36px;
-  padding: 4px 10px;
+  min-height: 44px;
+  padding: 4px 12px;
   margin-block: 4px;
   align-self: flex-end;
 }
@@ -1578,22 +1606,22 @@ main button.link:hover {
 /* Compact Liquid Glass icon buttons */
 main button.icon-btn,
 .overlay button.icon-btn {
-  width: 34px;
-  min-width: 34px;
-  height: 34px;
-  min-height: 34px;
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  min-height: 40px;
   padding: 0;
-  border-radius: 11px;
+  border-radius: 12px;
   color: var(--ink);
 }
 
 main button.icon-btn.sm,
 .overlay button.icon-btn.sm {
-  width: 30px;
-  min-width: 30px;
-  height: 30px;
-  min-height: 30px;
-  border-radius: 9px;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  border-radius: 10px;
 }
 
 main button.icon-btn.sm svg,
@@ -1784,8 +1812,8 @@ details > button,
 }
 
 .composer button {
-  height: 42px;
-  min-height: 42px;
+  height: 44px;
+  min-height: 44px;
   margin: 0;
   border-radius: 12px;
   flex-shrink: 0;
@@ -1796,8 +1824,8 @@ details > button,
 }
 
 .composer #add {
-  width: 42px;
-  min-width: 42px;
+  width: 44px;
+  min-width: 44px;
   padding: 0;
   transition: width 0.24s var(--ease), min-width 0.24s var(--ease), height 0.24s var(--ease), min-height 0.24s var(--ease), border-radius 0.24s var(--ease);
 }
@@ -1858,7 +1886,7 @@ nav {
 nav button {
   flex: 1;
   min-width: 0;
-  min-height: 42px;
+  min-height: 44px;
   padding: 2px;
   border: 0;
   border-radius: 16px;
@@ -1924,7 +1952,7 @@ nav.compact {
 }
 
 nav.compact button {
-  min-height: 36px;
+  min-height: 40px;
   padding: 2px;
   border-radius: 999px;
   gap: 0;

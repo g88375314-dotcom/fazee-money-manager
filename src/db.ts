@@ -78,21 +78,34 @@ async function loadWebDbBytes(): Promise<Uint8Array | null> {
   }
 }
 
-async function saveWebDb() {
-  if (!webDb) return;
-  try {
-    const bytes = webDb.export();
-    const idb = await openIdb();
-    await new Promise<void>((resolve) => {
-      const tx = idb.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).put(bytes, IDB_KEY);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    });
-  } catch {
-    // Ignore storage quota/availability errors in restricted contexts.
-  }
+let saveQueue: Promise<void> = Promise.resolve();
+function saveWebDb(): Promise<void> {
+  if (!webDb) return Promise.resolve();
+  saveQueue = saveQueue.then(async () => {
+    if (!webDb) return;
+    try {
+      const bytes = webDb.export();
+      const idb = await openIdb();
+      await new Promise<void>((resolve) => {
+        const tx = idb.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(bytes, IDB_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch {
+      // Ignore storage quota/availability errors in restricted contexts.
+    }
+  });
+  return saveQueue;
 }
+
+const INDEX_SQL = `
+CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(deleted, date);
+CREATE INDEX IF NOT EXISTS idx_tx_from ON transactions(deleted, from_acc);
+CREATE INDEX IF NOT EXISTS idx_tx_to ON transactions(deleted, to_acc);
+CREATE INDEX IF NOT EXISTS idx_tx_person ON transactions(deleted, person_id);
+CREATE INDEX IF NOT EXISTS idx_tx_msg ON transactions(deleted, message_id);
+`;
 
 const clean = (values: unknown[]): SqlValue[] =>
   values.map((v) => (v === undefined ? null : (v as SqlValue)));
@@ -105,6 +118,7 @@ export async function openDb() {
     for (let v = Number(await setting('schema') ?? 0); v < migrations.length; v++) {
       await db.execute(`${migrations[v]} INSERT OR REPLACE INTO settings VALUES('schema','${v + 1}');`);
     }
+    await db.execute(INDEX_SQL);
     return;
   }
 
@@ -116,6 +130,7 @@ export async function openDb() {
   for (let v = start; v < migrations.length; v++) {
     webDb.exec(`${migrations[v]} INSERT OR REPLACE INTO settings VALUES('schema','${v + 1}');`);
   }
+  webDb.exec(INDEX_SQL);
   if (start < migrations.length || !saved) await saveWebDb();
 }
 
