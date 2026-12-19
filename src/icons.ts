@@ -5,9 +5,9 @@ export const icons = {
   logo: `<svg class="brand-mark" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
     <rect width="32" height="32" rx="10" fill="url(#fazee-g)"/>
     <path d="M10 10.5h12M10 16h8.5M10 10.5v11.5" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="21" cy="20.5" r="2.5" fill="#DFBE82"/>
+    <circle cx="21" cy="20.5" r="2.5" style="fill:var(--logo-dot,#DFBE82)"/>
     <defs><linearGradient id="fazee-g" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#1E2027"/><stop offset="1" stop-color="#2B676B"/>
+      <stop style="stop-color:var(--logo-1,#1E2027)"/><stop offset="1" style="stop-color:var(--logo-2,#2B676B)"/>
     </linearGradient></defs>
   </svg>`,
   pencil: svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/>', 16),

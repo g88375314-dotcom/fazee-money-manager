@@ -1,9 +1,9 @@
 import { all, run } from './db';
 import { status } from './budget';
 import { people } from './udhaar';
+import { getChartColors } from './palette';
 
 type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string; refresh: () => Promise<void> };
-const COLORS = ['#2A6F73', '#C29A5B', '#4A5568', '#9E5A63', '#5E8B8A', '#7C6F8E', '#8A9BB0', '#405D63'];
 let month = '';
 
 const shift = (m: string, n: number) => {
@@ -14,6 +14,7 @@ const sum = (rows: any[]) => rows.reduce((s, r) => s + (r.type === 'refund' ? -r
 const isSpend = (r: any) => ['expense', 'fee', 'refund'].includes(r.type);
 
 export async function statsScreen(screen: HTMLElement, c: Ctx) {
+  const COLORS = getChartColors();
   const today = c.now().slice(0, 10);
   month ||= today.slice(0, 7);
   const rows = await all(`SELECT t.*, COALESCE(c.name, CASE t.type WHEN 'fee' THEN 'Fees' ELSE 'Other' END) category

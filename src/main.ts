@@ -12,6 +12,7 @@ import { aiSettings, readPending, retry } from './ai';
 import { statsScreen } from './stats';
 import { budgetScreen, status as budgetStatus } from './budget';
 import { udhaarScreen } from './udhaar';
+import { PRESETS, applyPalette, getActivePalette, getCustomColor, getPaletteId } from './palette';
 
 const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -38,12 +39,13 @@ const getGlass = (): GlassCfg => {
     return { on: true, level: 65 };
   }
 };
-const applyAppearance = (cfg = getGlass(), mode = getTheme()) => {
+const applyAppearance = (cfg = getGlass(), mode = getTheme(), paletteId = getPaletteId(), customHex = getCustomColor()) => {
   const root = document.documentElement;
   const dark = isDark(mode);
   root.classList.toggle('dark', dark);
   root.classList.toggle('liquid-glass', cfg.on);
   root.style.colorScheme = dark ? 'dark' : 'light';
+  applyPalette(dark, paletteId, customHex);
   if (cfg.on) {
     const t = Math.min(100, Math.max(0, cfg.level)) / 100;
     const hi = (0.92 - t * 0.30).toFixed(2);
@@ -240,7 +242,10 @@ async function draw() {
     const topCats = cats.filter((c) => !c.parent);
     const glass = getGlass();
     let theme = getTheme();
+    let paletteId = getPaletteId();
+    let customHex = getCustomColor();
     const themeLabel = (m: ThemeMode) => (m === 'dark' ? 'Dark' : m === 'light' ? 'Light' : 'System');
+    const activePal = () => getActivePalette(paletteId, customHex);
     const catRow = (c: any, isSub = false) => `<div class="card row ${isSub ? 'row-sub' : ''}">
       <span>${isSub ? '↳ ' : ''}${esc(c.name)}${c.hidden ? ' <small>(hidden)</small>' : ''}</span>
       <div class="actions">
@@ -255,13 +260,31 @@ async function draw() {
     screen.innerHTML = `<div class="card" data-tone="vault"><h2>Backup</h2>
         <div class="actions"><button class="primary" id="backup">Back up now</button></div>
         <label>Restore from file<input type="file" id="file" accept=".json,application/json"></label></div>
-      <details class="card" data-tone="info"><summary><span>Appearance</span><small id="appState">${themeLabel(theme)} · Glass ${glass.on ? 'On' : 'Off'}</small></summary>
+      <details class="card" data-tone="info"><summary><span>Appearance</span><small id="appState">${themeLabel(theme)} · ${esc(activePal().name)} · Glass ${glass.on ? 'On' : 'Off'}</small></summary>
         <div class="setting-block">
           <span class="setting-label">Dark mode</span>
           <div class="chips" role="group" aria-label="Dark mode">
             <button type="button" data-theme="light" aria-pressed="${theme === 'light'}">Off</button>
             <button type="button" data-theme="dark" aria-pressed="${theme === 'dark'}">On</button>
             <button type="button" data-theme="system" aria-pressed="${theme === 'system'}">Follow system</button>
+          </div>
+        </div>
+        <div class="setting-block">
+          <span class="setting-label">Color theme</span>
+          <div class="palette-grid" role="group" aria-label="Color theme">
+            ${PRESETS.map((p) => `<button type="button" class="swatch-btn" data-palette="${p.id}" aria-pressed="${paletteId === p.id}">
+              <span class="swatch-orb" style="background:linear-gradient(135deg, ${p.swatch[0]} 0%, ${p.swatch[1]} 65%, ${p.swatch[2]} 100%)" aria-hidden="true"></span>
+              <span>${esc(p.name)}</span>
+            </button>`).join('')}
+          </div>
+          <div class="custom-color-row">
+            <label class="custom-color-label" for="customColor">
+              <span class="swatch-orb" id="customOrb" style="background:${esc(customHex)}" aria-hidden="true"></span>
+              <span>Custom color</span>
+              <input type="color" id="customColor" value="${esc(customHex)}" aria-label="Pick custom color">
+            </label>
+            <span class="color-hex" id="customHex">${esc(customHex.toUpperCase())}</span>
+            <button type="button" class="sm-chip-btn" id="useCustom" aria-pressed="${paletteId === 'custom'}">${paletteId === 'custom' ? 'Active' : 'Use'}</button>
           </div>
         </div>
         <label class="toggle-row">
@@ -289,14 +312,28 @@ async function draw() {
     const gLvl = screen.querySelector<HTMLInputElement>('#glassLevel')!;
     const appState = screen.querySelector<HTMLElement>('#appState')!;
     const gVal = screen.querySelector<HTMLElement>('#glassVal')!;
+    const cInput = screen.querySelector<HTMLInputElement>('#customColor')!;
+    const cOrb = screen.querySelector<HTMLElement>('#customOrb')!;
+    const cHex = screen.querySelector<HTMLElement>('#customHex')!;
+    const cBtn = screen.querySelector<HTMLButtonElement>('#useCustom')!;
+    const syncPaletteUI = () => {
+      screen.querySelectorAll<HTMLButtonElement>('[data-palette]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.palette === paletteId)));
+      cBtn.setAttribute('aria-pressed', String(paletteId === 'custom'));
+      cBtn.textContent = paletteId === 'custom' ? 'Active' : 'Use';
+      cOrb.style.background = customHex;
+      cHex.textContent = customHex.toUpperCase();
+    };
     const updateAppearance = () => {
       const cfg = { on: gOn.checked, level: Number(gLvl.value) };
       localStorage.setItem('glass', JSON.stringify(cfg));
       localStorage.setItem('theme', theme);
+      localStorage.setItem('palette', paletteId);
+      localStorage.setItem('customColor', customHex);
       gLvl.disabled = !cfg.on;
-      appState.textContent = `${themeLabel(theme)} · Glass ${cfg.on ? 'On' : 'Off'}`;
+      appState.textContent = `${themeLabel(theme)} · ${activePal().name} · Glass ${cfg.on ? 'On' : 'Off'}`;
       gVal.textContent = `${cfg.level}%`;
-      applyAppearance(cfg, theme);
+      syncPaletteUI();
+      applyAppearance(cfg, theme, paletteId, customHex);
     };
     gOn.onchange = updateAppearance;
     gLvl.oninput = updateAppearance;
@@ -305,6 +342,19 @@ async function draw() {
       screen.querySelectorAll<HTMLButtonElement>('[data-theme]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
       updateAppearance();
     }));
+    screen.querySelectorAll<HTMLButtonElement>('[data-palette]').forEach((b) => (b.onclick = () => {
+      paletteId = b.dataset.palette!;
+      updateAppearance();
+    }));
+    cInput.oninput = () => {
+      customHex = cInput.value.toLowerCase();
+      paletteId = 'custom';
+      updateAppearance();
+    };
+    cBtn.onclick = () => {
+      paletteId = 'custom';
+      updateAppearance();
+    };
 
     $('backup').onclick = () => backup().catch((e) => toast('Backup not shared: ' + e.message));
     $('file').onchange = async () => {
