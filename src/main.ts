@@ -59,8 +59,8 @@ const applyAppearance = (cfg = getGlass(), mode = getTheme()) => {
     const darkEdge = (0.12 + t * 0.14).toFixed(2);
     root.style.setProperty('--glass-hi', hi);
     root.style.setProperty('--glass-lo', lo);
-    root.style.setProperty('--surface-bg', dark ? `rgba(19, 31, 25, ${lo})` : `rgba(255, 255, 255, ${lo})`);
-    root.style.setProperty('--nav-bg', dark ? `rgba(17, 28, 22, ${navAlpha})` : `rgba(255, 255, 255, ${navAlpha})`);
+    root.style.setProperty('--surface-bg', dark ? `rgba(21, 23, 29, ${lo})` : `rgba(255, 255, 255, ${lo})`);
+    root.style.setProperty('--nav-bg', dark ? `rgba(18, 20, 26, ${navAlpha})` : `rgba(255, 255, 255, ${navAlpha})`);
     root.style.setProperty('--glass-btn-hi', btnHi);
     root.style.setProperty('--glass-btn-lo', btnLo);
     root.style.setProperty('--glass-blur', `${blur}px`);
@@ -583,4 +583,18 @@ document.addEventListener('visibilitychange', () => {
   else if (Date.now() - hiddenAt > 30000) unlock();
 });
 backButton(() => tab === 'chat', () => { tab = 'chat'; render(); }, toast);
-unlock().then(openDb).then(render).catch((e) => ($<HTMLElement>('screen').textContent = 'Database could not open: ' + e.message));
+const splashStarted = Date.now();
+const hideSplash = () => {
+  const el = document.getElementById('splash');
+  if (!el) return;
+  const wait = Math.max(0, 950 - (Date.now() - splashStarted));
+  setTimeout(() => {
+    el.classList.add('hide');
+    setTimeout(() => el.remove(), 420);
+  }, wait);
+};
+unlock()
+  .then(openDb)
+  .then(render)
+  .catch((e) => ($<HTMLElement>('screen').textContent = 'Database could not open: ' + e.message))
+  .finally(hideSplash);

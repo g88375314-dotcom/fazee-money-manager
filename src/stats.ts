@@ -3,7 +3,7 @@ import { status } from './budget';
 import { people } from './udhaar';
 
 type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string; refresh: () => Promise<void> };
-const COLORS = ['#4F9D69', '#8DFFCD', '#2F6B46', '#BEE6CE', '#68D89B', '#A7C957', '#BCFFDB', '#7B8F83'];
+const COLORS = ['#2A6F73', '#C29A5B', '#4A5568', '#9E5A63', '#5E8B8A', '#7C6F8E', '#8A9BB0', '#405D63'];
 let month = '';
 
 const shift = (m: string, n: number) => {

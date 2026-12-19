@@ -9,6 +9,14 @@ const open = new Set<string>(['total']);
 const paisa = (s: string) => Math.round(Number(s.replace(/,/g, '') || NaN) * 100);
 const shortDate = (s: string) => new Date(s + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
+const toCamel = (s: string) => s.replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+const roundBudget = (paisaAmt: number) => {
+  const rs = paisaAmt / 100;
+  if (rs <= 0) return 0;
+  const step = rs < 2000 ? 100 : rs < 10000 ? 500 : rs < 100000 ? 1000 : 5000;
+  return Math.max(step, Math.round(rs / step) * step) * 100;
+};
+
 export async function budgetTree(box: HTMLElement, c: Ctx) {
   const today = c.now().slice(0, 10);
   const { day, from, to } = await period(today);
@@ -21,6 +29,89 @@ export async function budgetTree(box: HTMLElement, c: Ctx) {
     WHERE t.deleted=0 AND t.type IN('expense','fee','refund') AND substr(t.date,1,10) BETWEEN ? AND ? ORDER BY t.date DESC`, [from, to]);
   const total = (list: any[]) => list.reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0);
   const passed = Math.min(100, Math.max(0, ((Date.parse(today) - Date.parse(from)) / (Date.parse(to) - Date.parse(from) || 1)) * 100));
+
+  // History for smart spending-average suggestions (expenses, fees, refunds, transfers)
+  const histTx = await all(`SELECT type, amount, category_id, from_acc, to_acc, substr(date,1,7) mo
+    FROM transactions WHERE deleted=0 AND type IN('expense','fee','refund','transfer')`);
+  const spendTx = histTx.filter((t) => ['expense', 'fee', 'refund'].includes(t.type));
+  const transferTx = histTx.filter((t) => t.type === 'transfer');
+  const activeMonths = [...new Set(spendTx.map((t) => t.mo))].sort();
+  const monthCount = Math.max(1, activeMonths.length);
+
+  type Suggestion = {
+    key: string;
+    catId: number | null;
+    name: string;
+    avg: number;
+    suggested: number;
+    months: number;
+    count: number;
+    existing?: any;
+  };
+  const suggestions: Suggestion[] = [];
+  const hasAnyTotal = !!own(null) || upcoming.some((u) => !u.category_id);
+
+  // Per-category average suggestions for categories with recorded spending
+  const catSpendMap = new Map<number, { total: number; months: Set<string>; count: number }>();
+  for (const t of spendTx) {
+    if (!t.category_id) continue;
+    const prev = catSpendMap.get(t.category_id) ?? { total: 0, months: new Set<string>(), count: 0 };
+    prev.total += t.type === 'refund' ? -t.amount : t.amount;
+    prev.months.add(t.mo);
+    prev.count += 1;
+    catSpendMap.set(t.category_id, prev);
+  }
+  for (const [cid, info] of catSpendMap.entries()) {
+    if (info.total <= 0) continue;
+    const cat = cats.find((k) => k.id === cid && !k.hidden);
+    if (!cat) continue;
+    const denom = activeMonths.length >= 2 ? monthCount : 1;
+    const avg = Math.round(info.total / denom);
+    const suggested = roundBudget(avg);
+    const cur = own(cid);
+    const hasUp = upcoming.some((u) => u.category_id === cid);
+    if (!cur && !hasUp) {
+      suggestions.push({
+        key: `cat-${cid}`,
+        catId: cid,
+        name: cat.parent ? `${cats.find((p) => p.id === cat.parent)?.name ?? ''} › ${cat.name}`.replace(/^ › /, '') : cat.name,
+        avg,
+        suggested,
+        months: info.months.size,
+        count: info.count,
+      });
+    } else if (cur && activeMonths.length >= 2 && Math.abs(suggested - cur.amount) >= Math.max(50000, cur.amount * 0.2)) {
+      suggestions.push({
+        key: `adj-${cid}`,
+        catId: cid,
+        name: cat.name,
+        avg,
+        suggested,
+        months: info.months.size,
+        count: info.count,
+        existing: cur,
+      });
+    }
+  }
+  suggestions.sort((a, b) => b.avg - a.avg);
+
+  const totalHistSpend = total(spendTx);
+  const avgTotalSpend = totalHistSpend > 0 ? Math.round(totalHistSpend / monthCount) : 0;
+  if (!hasAnyTotal && avgTotalSpend > 0) {
+    suggestions.unshift({
+      key: 'total',
+      catId: null,
+      name: 'Total budget',
+      avg: avgTotalSpend,
+      suggested: roundBudget(avgTotalSpend),
+      months: monthCount,
+      count: spendTx.length,
+    });
+  }
+
+  const avgTransfers = transferTx.length
+    ? Math.round(transferTx.reduce((s, t) => s + t.amount, 0) / Math.max(1, new Set(transferTx.map((t) => t.mo)).size))
+    : 0;
 
   // A group with budgeted sub-categories is their sum.
   const groups = cats.filter((x) => !x.parent).map((g) => {
@@ -70,10 +161,14 @@ export async function budgetTree(box: HTMLElement, c: Ctx) {
   const limit = overall?.limit ?? assigned;
   const ended = budgets.filter((b) => b.ended);
 
-  const upcomingTotal = upcoming.find((b) => !b.category_id)?.limit
+  const upcomingTotals = upcoming.filter((b) => !b.category_id);
+  const upcomingTotal = upcomingTotals[0]?.limit
     ?? upcoming.filter((b) => b.category_id).reduce((s, b) => s + b.limit, 0);
   const upcomingCard = upcoming.length ? `<div class="card" data-tone="info">
-    <div class="row"><span><h2>Upcoming budgets</h2><small>Total planned: <b class="tone-amt">${c.rs(upcomingTotal)}</b></small></span></div>
+    <div class="row">
+      <span><h2>Upcoming budgets</h2><small>Total planned: <b class="tone-amt">${c.rs(upcomingTotal)}</b></small></span>
+      ${upcomingTotals.length > 1 ? `<button class="danger" data-dedupe="1">Remove duplicates (${upcomingTotals.length - 1})</button>` : ''}
+    </div>
     ${upcoming.map((b) => `<div class="upcoming-item">
       <div class="upcoming-info">
         <b>${c.esc(b.name ?? 'Total budget')} · ${c.rs(b.limit)}</b>
@@ -84,6 +179,21 @@ export async function budgetTree(box: HTMLElement, c: Ctx) {
         <button class="icon-btn sm danger" data-remove-id="${b.id}" title="Remove budget" aria-label="Remove budget">${icons.trash}</button>
       </div>
     </div>`).join('')}
+  </div>` : '';
+
+  const suggestionsCard = (suggestions.length || avgTransfers > 0) ? `<div class="card" data-tone="info">
+    <div class="row"><span><h2>Suggested budgets</h2><small>${activeMonths.length >= 2 ? `Based on your ${activeMonths.length}-month spending average` : 'Based on your recorded spending'}</small></span></div>
+    ${suggestions.slice(0, 6).map((s) => `<div class="sug-row">
+      <div class="sug-info">
+        <b>${c.esc(s.name)}</b>
+        <small>Avg ${c.rs(s.avg)}/mo · ${s.count} ${s.count === 1 ? 'entry' : 'entries'}${s.existing ? ` · Currently ${c.rs(s.existing.amount)}` : ''}</small>
+      </div>
+      <div class="actions">
+        <button class="primary" data-apply-sug="${s.key}">${s.existing ? 'Update' : 'Apply'} ${c.rs(s.suggested)}</button>
+        <button class="icon-btn sm" data-edit-sug="${s.key}" title="Customize budget" aria-label="Customize budget">${icons.pencil}</button>
+      </div>
+    </div>`).join('') || '<small>All active spending categories already match your budget.</small>'}
+    ${avgTransfers > 0 ? `<small class="sug-foot">Transfers recorded: avg ${c.rs(avgTransfers)}/mo (not counted as spending limits).</small>` : ''}
   </div>` : '';
 
   const unbudgeted = cats.filter((k) => !k.hidden && !own(k.id) && !upcoming.some((u) => u.category_id === k.id));
@@ -102,20 +212,22 @@ export async function budgetTree(box: HTMLElement, c: Ctx) {
         </div></div>`;
     }).join('')}</details>` : '';
 
+  const hasTotal = !!overall || upcomingTotals.length > 0;
   box.innerHTML = `<small>Current period · ${shortDate(from)} – ${shortDate(to)}</small>
     ${line('total', 'Total budget', overall ? overall.used : total(groups.flatMap((x) => x.rows)), limit, body, 0)}
     ${overall ? `<small>Assigned: ${c.rs(assigned)} · ${limit >= assigned ? 'Unassigned' : 'Over total by'}: ${c.rs(Math.abs(limit - assigned))}</small>` : ''}
     ${upcomingCard}
     <div class="actions">
       <button class="primary" data-add="0">${icons.plus} Category</button>
-      <button data-edit="null">${icons.pencil} ${overall ? 'Edit total' : 'Set total'}</button>
+      <button data-edit="null">${icons.pencil} ${hasTotal ? 'Edit total' : 'Set total'}</button>
     </div>
+    ${suggestionsCard}
     ${unbudgetedCard}
     ${ended.map((b) => `<div class="row"><small>${c.esc(b.name ?? 'Total')} ended ${b.to}</small>
       <button data-again="${b.id}">${icons.undo} Start again</button></div>`).join('')}`;
 
   const on = (name: string, fn: (value: string, btn: HTMLButtonElement) => unknown) =>
-    box.querySelectorAll<HTMLButtonElement>(`[data-${name}]`).forEach((b) => (b.onclick = () => void fn(b.dataset[name]!, b)));
+    box.querySelectorAll<HTMLButtonElement>(`[data-${name}]`).forEach((b) => (b.onclick = () => void fn(b.dataset[toCamel(name)]!, b)));
   const id = (v: string) => (v === 'null' ? null : Number(v));
 
   on('menu', (_v, b) => {
@@ -125,25 +237,70 @@ export async function budgetTree(box: HTMLElement, c: Ctx) {
     b.setAttribute('aria-expanded', String(!menu.hidden));
   });
 
-  const openBudgetModal = (cat: number | null, existing?: any) => {
-    const b = existing ?? own(cat);
+  const openBudgetModal = (cat: number | null, existing?: any, presetAmount?: number) => {
+    const fallbackUpcoming = cat === null ? upcomingTotals[0] : upcoming.find((u) => u.category_id === cat);
+    const b = existing ?? own(cat) ?? fallbackUpcoming;
     if (!b && cat && cats.some((k) => k.parent === cat && own(k.id))) return uiSay('This total is the sum of its sub-categories. Edit those.');
+    const initialAmount = presetAmount !== undefined ? presetAmount / 100 : (b ? b.amount / 100 : '');
     const view = sheet(`<h2>${b ? 'Edit' : 'Set'} budget</h2>
-      <label>Amount<input name="amount" inputmode="decimal" value="${b ? b.amount / 100 : ''}"></label>
+      <label>Amount<input name="amount" inputmode="decimal" value="${initialAmount}"></label>
       <label>Start date<input name="start" type="date" value="${b?.start ?? from}"></label>
       <label>End date (optional)<input name="end" type="date" value="${b?.end ?? ''}"></label>
-      <label>Carry unused money forward<select name="roll"><option value="0">No</option><option value="1" ${b?.rollover ? 'selected' : ''}>Yes</option></select></label>`);
+      <label>Carry unused money forward<select name="roll"><option value="0">No</option><option value="1" ${b?.rollover ? 'selected' : ''}>Yes</option></select></label>
+      ${b ? `<div class="actions"><button class="drop danger">${icons.trash} Delete budget</button></div>` : ''}`);
     const get = (n: string) => view.querySelector<HTMLInputElement>(`[name=${n}]`)!.value;
     view.querySelector<HTMLButtonElement>('.ok')!.onclick = async () => {
       const [amount, start, end] = [paisa(get('amount')), get('start'), get('end') || null];
       if (!(amount > 0) || !start || (end && end < start)) return uiSay('Check the amount and dates.');
-      const values = [amount, start, end, Number(get('roll'))];
-      await run(b ? 'UPDATE budgets SET amount=?, start=?, end=?, rollover=? WHERE id=?'
-        : 'INSERT INTO budgets(amount,start,end,rollover,category_id) VALUES(?,?,?,?,?)', [...values, b ? b.id : cat]);
+      const ops: { statement: string; values: unknown[] }[] = [];
+      if (b) {
+        ops.push({ statement: 'UPDATE budgets SET amount=?, start=?, end=?, rollover=? WHERE id=?', values: [amount, start, end, Number(get('roll')), b.id] });
+        if (cat === null) {
+          ops.push({ statement: 'DELETE FROM budgets WHERE category_id IS NULL AND id!=? AND start=?', values: [b.id, start] });
+        }
+      } else {
+        // Prevent accidental duplicate rows for the same slot and start date
+        if (cat === null) ops.push({ statement: 'DELETE FROM budgets WHERE category_id IS NULL AND start=?', values: [start] });
+        else ops.push({ statement: 'DELETE FROM budgets WHERE category_id=? AND start=?', values: [cat, start] });
+        ops.push({ statement: 'INSERT INTO budgets(amount,start,end,rollover,category_id) VALUES(?,?,?,?,?)', values: [amount, start, end, Number(get('roll')), cat] });
+      }
+      await batch(ops);
       view.remove();
       await c.refresh();
     };
+    view.querySelector<HTMLButtonElement>('.drop')?.addEventListener('click', async () => {
+      if (!(await uiConfirm('Delete this budget?'))) return;
+      await run('DELETE FROM budgets WHERE id=?', [b.id]);
+      view.remove();
+      await c.refresh();
+    });
   };
+
+  on('apply-sug', async (key) => {
+    const s = suggestions.find((x) => x.key === key);
+    if (!s) return;
+    if (s.existing) {
+      await run('UPDATE budgets SET amount=? WHERE id=?', [s.suggested, s.existing.id]);
+    } else {
+      const ops: { statement: string; values: unknown[] }[] = [];
+      if (s.catId === null) ops.push({ statement: 'DELETE FROM budgets WHERE category_id IS NULL AND start=?', values: [from] });
+      else ops.push({ statement: 'DELETE FROM budgets WHERE category_id=? AND start=?', values: [s.catId, from] });
+      ops.push({ statement: 'INSERT INTO budgets(category_id,amount,start,rollover) VALUES(?,?,?,0)', values: [s.catId, s.suggested, from] });
+      await batch(ops);
+    }
+    await c.refresh();
+  });
+  on('edit-sug', (key) => {
+    const s = suggestions.find((x) => x.key === key);
+    if (!s) return;
+    openBudgetModal(s.catId, s.existing, s.suggested);
+  });
+  on('dedupe', async () => {
+    if (upcomingTotals.length <= 1) return;
+    const keepId = upcomingTotals[0].id;
+    await run('DELETE FROM budgets WHERE category_id IS NULL AND start>? AND id!=?', [today, keepId]);
+    await c.refresh();
+  });
 
   on('open', async (key) => { open.has(key) ? open.delete(key) : open.add(key); await budgetTree(box, c); });
   on('add', (value) => {
@@ -180,6 +337,7 @@ export async function budgetTree(box: HTMLElement, c: Ctx) {
       ];
       if (amount > 0) {
         if (parent) ops.push({ statement: 'DELETE FROM budgets WHERE category_id=?', values: [parent] });
+        ops.push({ statement: 'DELETE FROM budgets WHERE category_id=? AND start=?', values: [cat.id, from] });
         ops.push({ statement: 'INSERT INTO budgets(category_id,amount,start,rollover) VALUES(?,?,?,0)', values: [cat.id, amount, from] });
       }
       await batch(ops);
