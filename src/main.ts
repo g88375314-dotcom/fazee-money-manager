@@ -12,7 +12,22 @@ import { aiSettings, readPending, retry } from './ai';
 import { statsScreen } from './stats';
 import { budgetScreen, status as budgetStatus } from './budget';
 import { udhaarScreen } from './udhaar';
-import { PRESETS, applyPalette, getActivePalette, getCustomColor, getPaletteId } from './palette';
+import { PRESETS, applyPalette, getActivePalette, getCustomColor, getPaletteId, getSurfaceRgb } from './palette';
+import {
+  DEFAULT_CHAT_BG,
+  applyChatBg,
+  clearChatBgImage,
+  getChatBgCfg,
+  loadChatBgImage,
+  paintBgTarget,
+  readAndCompressImage,
+  saveChatBgCfg,
+  saveChatBgImage,
+  type ChatBgCfg,
+  type ChatBgFit,
+  type ChatBgPos,
+  type ChatBgTint,
+} from './wallpaper';
 
 const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -39,6 +54,8 @@ const getGlass = (): GlassCfg => {
     return { on: true, level: 65 };
   }
 };
+let chatBgUrl: string | null = null;
+let tab = 'chat';
 const applyAppearance = (cfg = getGlass(), mode = getTheme(), paletteId = getPaletteId(), customHex = getCustomColor()) => {
   const root = document.documentElement;
   const dark = isDark(mode);
@@ -46,6 +63,7 @@ const applyAppearance = (cfg = getGlass(), mode = getTheme(), paletteId = getPal
   root.classList.toggle('liquid-glass', cfg.on);
   root.style.colorScheme = dark ? 'dark' : 'light';
   applyPalette(dark, paletteId, customHex);
+  const [sr, sg, sb] = getSurfaceRgb(dark, paletteId, customHex);
   if (cfg.on) {
     const t = Math.min(100, Math.max(0, cfg.level)) / 100;
     const hi = (0.92 - t * 0.30).toFixed(2);
@@ -61,8 +79,8 @@ const applyAppearance = (cfg = getGlass(), mode = getTheme(), paletteId = getPal
     const darkEdge = (0.12 + t * 0.14).toFixed(2);
     root.style.setProperty('--glass-hi', hi);
     root.style.setProperty('--glass-lo', lo);
-    root.style.setProperty('--surface-bg', dark ? `rgba(21, 23, 29, ${lo})` : `rgba(255, 255, 255, ${lo})`);
-    root.style.setProperty('--nav-bg', dark ? `rgba(18, 20, 26, ${navAlpha})` : `rgba(255, 255, 255, ${navAlpha})`);
+    root.style.setProperty('--surface-bg', `rgba(${sr}, ${sg}, ${sb}, ${lo})`);
+    root.style.setProperty('--nav-bg', `rgba(${sr}, ${sg}, ${sb}, ${navAlpha})`);
     root.style.setProperty('--glass-btn-hi', btnHi);
     root.style.setProperty('--glass-btn-lo', btnLo);
     root.style.setProperty('--glass-blur', `${blur}px`);
@@ -74,8 +92,8 @@ const applyAppearance = (cfg = getGlass(), mode = getTheme(), paletteId = getPal
   } else {
     root.style.setProperty('--glass-hi', '1');
     root.style.setProperty('--glass-lo', '1');
-    root.style.removeProperty('--surface-bg');
-    root.style.removeProperty('--nav-bg');
+    root.style.setProperty('--surface-bg', `rgba(${sr}, ${sg}, ${sb}, 0.96)`);
+    root.style.setProperty('--nav-bg', `rgba(${sr}, ${sg}, ${sb}, 0.94)`);
     root.style.setProperty('--glass-btn-hi', '1');
     root.style.setProperty('--glass-btn-lo', '1');
     root.style.setProperty('--glass-blur', '0px');
@@ -85,13 +103,13 @@ const applyAppearance = (cfg = getGlass(), mode = getTheme(), paletteId = getPal
     root.style.removeProperty('--glass-dark-edge');
     root.style.removeProperty('--glass-edge');
   }
+  applyChatBg(getChatBgCfg(), chatBgUrl, tab, dark);
 };
 applyAppearance();
 darkQuery.addEventListener('change', () => {
   if (getTheme() === 'system') applyAppearance();
 });
 
-let tab = 'chat';
 let search = '';
 let filter = '';
 let limit = 100; // keeps History fast with thousands of entries
@@ -163,6 +181,7 @@ async function draw() {
   document.querySelectorAll<HTMLButtonElement>('nav button').forEach((b) =>
     b.setAttribute('aria-current', String(b.dataset.id === tab ? 'page' : false)));
   await updateHeaderRing();
+  applyChatBg(getChatBgCfg(), chatBgUrl, tab, isDark());
   if (!(await setting('setup'))) {
     accStrip.hidden = true;
     accStrip.innerHTML = '';
@@ -244,8 +263,10 @@ async function draw() {
     let theme = getTheme();
     let paletteId = getPaletteId();
     let customHex = getCustomColor();
+    let bgCfg: ChatBgCfg = getChatBgCfg();
     const themeLabel = (m: ThemeMode) => (m === 'dark' ? 'Dark' : m === 'light' ? 'Light' : 'System');
     const activePal = () => getActivePalette(paletteId, customHex);
+    const bgSummary = () => (!chatBgUrl ? 'No image' : bgCfg.enabled ? `On · Blur ${bgCfg.blur}px` : 'Off');
     const catRow = (c: any, isSub = false) => `<div class="card row ${isSub ? 'row-sub' : ''}">
       <span>${isSub ? '↳ ' : ''}${esc(c.name)}${c.hidden ? ' <small>(hidden)</small>' : ''}</span>
       <div class="actions">
@@ -296,6 +317,78 @@ async function draw() {
           <input type="range" id="glassLevel" min="0" max="100" value="${glass.level}" ${glass.on ? '' : 'disabled'}>
         </label>
       </details>
+      <details class="card" data-tone="vault"><summary><span>Chat background</span><small id="bgState">${bgSummary()}</small></summary>
+        <div class="bg-preview" id="bgPreview">
+          <div class="bg-preview-img" id="bgPrevImg"></div>
+          <div class="bg-preview-veil" id="bgPrevVeil"></div>
+          <div class="bg-preview-bubbles" id="bgPrevBubbles" ${chatBgUrl ? '' : 'hidden'}>
+            <div class="mini-bub out">coffee 450 cash</div>
+            <div class="mini-bub in">Saved · Rs 450 Food</div>
+          </div>
+          <span class="bg-preview-empty" id="bgPrevEmpty" ${chatBgUrl ? 'hidden' : ''}>No image selected</span>
+        </div>
+        <div class="actions">
+          <label class="file-btn">
+            <span id="bgPickLabel">${chatBgUrl ? 'Change image' : 'Choose image'}</span>
+            <input type="file" id="bgFile" accept="image/*">
+          </label>
+          <button type="button" class="danger" id="bgRemove" ${chatBgUrl ? '' : 'hidden'}>${icons.trash} Remove</button>
+        </div>
+        <div class="bg-controls" id="bgControls" ${chatBgUrl ? '' : 'hidden'}>
+          <label class="toggle-row">
+            <span>Show in chat</span>
+            <input type="checkbox" class="switch" id="bgEnabled" ${bgCfg.enabled ? 'checked' : ''}>
+          </label>
+          <label>
+            <span class="slider-head"><span>Blur (for readability)</span><span id="bgBlurVal">${bgCfg.blur}px</span></span>
+            <input type="range" id="bgBlur" min="0" max="24" value="${bgCfg.blur}">
+          </label>
+          <label>
+            <span class="slider-head"><span>Overlay dim</span><span id="bgDimVal">${bgCfg.dim}%</span></span>
+            <input type="range" id="bgDim" min="0" max="85" value="${bgCfg.dim}">
+          </label>
+          <div class="setting-block">
+            <span class="setting-label">Overlay tint</span>
+            <div class="chips" role="group" aria-label="Overlay tint">
+              ${([['auto', 'Auto'], ['dark', 'Dark'], ['light', 'Light'], ['theme', 'Theme']] as [ChatBgTint, string][])
+                .map(([v, l]) => `<button type="button" data-bgtint="${v}" aria-pressed="${bgCfg.tint === v}">${l}</button>`).join('')}
+            </div>
+          </div>
+          <label>
+            <span class="slider-head"><span>Image opacity</span><span id="bgOpacityVal">${bgCfg.opacity}%</span></span>
+            <input type="range" id="bgOpacity" min="10" max="100" value="${bgCfg.opacity}">
+          </label>
+          <label>
+            <span class="slider-head"><span>Brightness</span><span id="bgBrightVal">${bgCfg.brightness}%</span></span>
+            <input type="range" id="bgBright" min="40" max="150" value="${bgCfg.brightness}">
+          </label>
+          <label>
+            <span class="slider-head"><span>Saturation</span><span id="bgSatVal">${bgCfg.saturation}%</span></span>
+            <input type="range" id="bgSat" min="0" max="180" value="${bgCfg.saturation}">
+          </label>
+          <div class="setting-block">
+            <span class="setting-label">Fit</span>
+            <div class="chips" role="group" aria-label="Background fit">
+              ${([['cover', 'Fill'], ['contain', 'Fit'], ['repeat', 'Tile']] as [ChatBgFit, string][])
+                .map(([v, l]) => `<button type="button" data-bgfit="${v}" aria-pressed="${bgCfg.fit === v}">${l}</button>`).join('')}
+            </div>
+          </div>
+          <div class="setting-block">
+            <span class="setting-label">Position</span>
+            <div class="chips" role="group" aria-label="Background position">
+              ${([['center', 'Center'], ['top', 'Top'], ['bottom', 'Bottom'], ['left', 'Left'], ['right', 'Right']] as [ChatBgPos, string][])
+                .map(([v, l]) => `<button type="button" data-bgpos="${v}" aria-pressed="${bgCfg.pos === v}">${l}</button>`).join('')}
+            </div>
+          </div>
+          <label>
+            <span class="slider-head"><span>Zoom</span><span id="bgZoomVal">${bgCfg.zoom}%</span></span>
+            <input type="range" id="bgZoom" min="100" max="180" value="${bgCfg.zoom}">
+          </label>
+          <div class="actions">
+            <button type="button" id="bgReset">Reset adjustments</button>
+          </div>
+        </div>
+      </details>
       <details class="card"><summary>Accounts</summary>
         <div class="actions"><button id="newacc">${icons.plus} Add account</button></div>
         ${(await balances()).map((a) => `<div class="card row"><span>${esc(a.name)}<br><b>${rs(a.balance)}</b></span>
@@ -316,6 +409,98 @@ async function draw() {
     const cOrb = screen.querySelector<HTMLElement>('#customOrb')!;
     const cHex = screen.querySelector<HTMLElement>('#customHex')!;
     const cBtn = screen.querySelector<HTMLButtonElement>('#useCustom')!;
+    const bgState = screen.querySelector<HTMLElement>('#bgState')!;
+    const bgPrevImg = screen.querySelector<HTMLElement>('#bgPrevImg')!;
+    const bgPrevVeil = screen.querySelector<HTMLElement>('#bgPrevVeil')!;
+    const bgPrevBubbles = screen.querySelector<HTMLElement>('#bgPrevBubbles')!;
+    const bgPrevEmpty = screen.querySelector<HTMLElement>('#bgPrevEmpty')!;
+    const bgPickLabel = screen.querySelector<HTMLElement>('#bgPickLabel')!;
+    const bgFile = screen.querySelector<HTMLInputElement>('#bgFile')!;
+    const bgRemove = screen.querySelector<HTMLButtonElement>('#bgRemove')!;
+    const bgControls = screen.querySelector<HTMLElement>('#bgControls')!;
+    const bgEnabled = screen.querySelector<HTMLInputElement>('#bgEnabled')!;
+    const bgBlur = screen.querySelector<HTMLInputElement>('#bgBlur')!;
+    const bgDim = screen.querySelector<HTMLInputElement>('#bgDim')!;
+    const bgOpacity = screen.querySelector<HTMLInputElement>('#bgOpacity')!;
+    const bgBright = screen.querySelector<HTMLInputElement>('#bgBright')!;
+    const bgSat = screen.querySelector<HTMLInputElement>('#bgSat')!;
+    const bgZoom = screen.querySelector<HTMLInputElement>('#bgZoom')!;
+    const syncBgUI = () => {
+      const has = Boolean(chatBgUrl);
+      bgControls.hidden = !has;
+      bgRemove.hidden = !has;
+      bgPrevBubbles.hidden = !has;
+      bgPrevEmpty.hidden = has;
+      bgPickLabel.textContent = has ? 'Change image' : 'Choose image';
+      bgState.textContent = bgSummary();
+      bgEnabled.checked = bgCfg.enabled;
+      bgBlur.value = String(bgCfg.blur);
+      bgDim.value = String(bgCfg.dim);
+      bgOpacity.value = String(bgCfg.opacity);
+      bgBright.value = String(bgCfg.brightness);
+      bgSat.value = String(bgCfg.saturation);
+      bgZoom.value = String(bgCfg.zoom);
+      screen.querySelector<HTMLElement>('#bgBlurVal')!.textContent = `${bgCfg.blur}px`;
+      screen.querySelector<HTMLElement>('#bgDimVal')!.textContent = `${bgCfg.dim}%`;
+      screen.querySelector<HTMLElement>('#bgOpacityVal')!.textContent = `${bgCfg.opacity}%`;
+      screen.querySelector<HTMLElement>('#bgBrightVal')!.textContent = `${bgCfg.brightness}%`;
+      screen.querySelector<HTMLElement>('#bgSatVal')!.textContent = `${bgCfg.saturation}%`;
+      screen.querySelector<HTMLElement>('#bgZoomVal')!.textContent = `${bgCfg.zoom}%`;
+      screen.querySelectorAll<HTMLButtonElement>('[data-bgtint]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.bgtint === bgCfg.tint)));
+      screen.querySelectorAll<HTMLButtonElement>('[data-bgfit]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.bgfit === bgCfg.fit)));
+      screen.querySelectorAll<HTMLButtonElement>('[data-bgpos]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.bgpos === bgCfg.pos)));
+      paintBgTarget(bgPrevImg, bgPrevVeil, bgCfg, chatBgUrl, isDark(theme), true);
+      applyChatBg(bgCfg, chatBgUrl, tab, isDark(theme));
+    };
+    const commitBg = () => { saveChatBgCfg(bgCfg); syncBgUI(); };
+    syncBgUI();
+
+    bgFile.onchange = async () => {
+      const f = bgFile.files?.[0];
+      bgFile.value = '';
+      if (!f) return;
+      try {
+        const dataUrl = await readAndCompressImage(f);
+        await saveChatBgImage(dataUrl);
+        chatBgUrl = dataUrl;
+        bgCfg = { ...bgCfg, enabled: true };
+        commitBg();
+        toast('Chat background updated');
+      } catch (e: any) {
+        toast(e?.message ?? 'Could not load image.');
+      }
+    };
+    bgRemove.onclick = async () => {
+      await clearChatBgImage();
+      chatBgUrl = null;
+      syncBgUI();
+      toast('Chat background removed');
+    };
+    bgEnabled.onchange = () => { bgCfg.enabled = bgEnabled.checked; commitBg(); };
+    bgBlur.oninput = () => { bgCfg.blur = Number(bgBlur.value); commitBg(); };
+    bgDim.oninput = () => { bgCfg.dim = Number(bgDim.value); commitBg(); };
+    bgOpacity.oninput = () => { bgCfg.opacity = Number(bgOpacity.value); commitBg(); };
+    bgBright.oninput = () => { bgCfg.brightness = Number(bgBright.value); commitBg(); };
+    bgSat.oninput = () => { bgCfg.saturation = Number(bgSat.value); commitBg(); };
+    bgZoom.oninput = () => { bgCfg.zoom = Number(bgZoom.value); commitBg(); };
+    screen.querySelectorAll<HTMLButtonElement>('[data-bgtint]').forEach((b) => (b.onclick = () => {
+      bgCfg.tint = b.dataset.bgtint as ChatBgTint;
+      commitBg();
+    }));
+    screen.querySelectorAll<HTMLButtonElement>('[data-bgfit]').forEach((b) => (b.onclick = () => {
+      bgCfg.fit = b.dataset.bgfit as ChatBgFit;
+      commitBg();
+    }));
+    screen.querySelectorAll<HTMLButtonElement>('[data-bgpos]').forEach((b) => (b.onclick = () => {
+      bgCfg.pos = b.dataset.bgpos as ChatBgPos;
+      commitBg();
+    }));
+    screen.querySelector<HTMLButtonElement>('#bgReset')!.onclick = () => {
+      bgCfg = { ...DEFAULT_CHAT_BG, enabled: bgCfg.enabled };
+      commitBg();
+      toast('Adjustments reset');
+    };
+
     const syncPaletteUI = () => {
       screen.querySelectorAll<HTMLButtonElement>('[data-palette]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.palette === paletteId)));
       cBtn.setAttribute('aria-pressed', String(paletteId === 'custom'));
@@ -334,6 +519,7 @@ async function draw() {
       gVal.textContent = `${cfg.level}%`;
       syncPaletteUI();
       applyAppearance(cfg, theme, paletteId, customHex);
+      paintBgTarget(bgPrevImg, bgPrevVeil, bgCfg, chatBgUrl, isDark(theme), true);
     };
     gOn.onchange = updateAppearance;
     gLvl.oninput = updateAppearance;
@@ -643,8 +829,10 @@ const hideSplash = () => {
     setTimeout(() => el.remove(), 420);
   }, wait);
 };
-unlock()
-  .then(openDb)
+Promise.all([
+  unlock().then(openDb),
+  loadChatBgImage().then((u) => { chatBgUrl = u; }),
+])
   .then(render)
   .catch((e) => ($<HTMLElement>('screen').textContent = 'Database could not open: ' + e.message))
   .finally(hideSplash);
