@@ -196,9 +196,9 @@ export function paintBgTarget(
   veilEl.style.background = veilColor(cfg, dark);
 }
 
-export function applyChatBg(cfg: ChatBgCfg, imageUrl: string | null, activeTab: string, dark: boolean) {
+export function applyChatBg(cfg: ChatBgCfg, imageUrl: string | null, _activeTab: string, dark: boolean) {
   const layer = document.getElementById('chatBgLayer');
-  const show = Boolean(activeTab === 'chat' && cfg.enabled && imageUrl);
+  const show = Boolean(cfg.enabled && imageUrl);
   document.documentElement.classList.toggle('has-chat-bg', show);
   if (!layer) return;
   layer.hidden = !show;

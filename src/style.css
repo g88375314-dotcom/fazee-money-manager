@@ -389,7 +389,7 @@ html.dark .splash-mark {
   }
 }
 
-/* Chat background wallpaper layer (only visible in Chat tab) */
+/* App-wide background wallpaper layer (visible across all menus & sections) */
 .chat-bg-layer {
   position: fixed;
   inset: 0;
@@ -414,19 +414,57 @@ html.dark .splash-mark {
 html.has-chat-bg main .card,
 html.has-chat-bg main .done-bar,
 html.has-chat-bg main .done-details,
+html.has-chat-bg main .budget.level0,
+html.has-chat-bg main fieldset,
+html.has-chat-bg main .balances li,
 html.has-chat-bg header .balances li,
 html.has-chat-bg header .budget-ring,
-html.has-chat-bg main .composer {
+html.has-chat-bg main .composer,
+html.has-chat-bg nav,
+html.has-chat-bg #toast {
   backdrop-filter: blur(max(var(--glass-blur), 14px)) saturate(145%);
   -webkit-backdrop-filter: blur(max(var(--glass-blur), 14px)) saturate(145%);
 }
 
-html.has-chat-bg main button.link {
+html.has-chat-bg main button.link,
+html.has-chat-bg main > h2,
+html.has-chat-bg #list h2,
+html.has-chat-bg main > p,
+html.has-chat-bg main > small,
+html.has-chat-bg main > label {
   background: rgba(var(--card-rgb, 255, 255, 255), 0.72);
   border: 1px solid var(--edge);
   border-radius: 12px;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  padding: 6px 12px;
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+}
+
+html.has-chat-bg main > h2,
+html.has-chat-bg #list h2 {
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px 12px;
+}
+
+html.has-chat-bg main > label {
+  padding: 10px 12px;
+}
+
+html.has-chat-bg main .bars,
+html.has-chat-bg main > svg {
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: rgba(var(--card-rgb, 255, 255, 255), 0.72);
+  border: 1px solid var(--edge);
+  backdrop-filter: blur(14px) saturate(145%);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
+}
+
+html.has-chat-bg .overlay {
+  background: rgba(var(--card-rgb, 255, 255, 255), 0.74);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
 }
 
 html.has-chat-bg header .brand-lockup {

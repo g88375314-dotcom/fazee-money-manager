@@ -317,7 +317,7 @@ async function draw() {
           <input type="range" id="glassLevel" min="0" max="100" value="${glass.level}" ${glass.on ? '' : 'disabled'}>
         </label>
       </details>
-      <details class="card" data-tone="vault"><summary><span>Chat background</span><small id="bgState">${bgSummary()}</small></summary>
+      <details class="card" data-tone="vault"><summary><span>Background image</span><small id="bgState">${bgSummary()}</small></summary>
         <div class="bg-preview" id="bgPreview">
           <div class="bg-preview-img" id="bgPrevImg"></div>
           <div class="bg-preview-veil" id="bgPrevVeil"></div>
@@ -336,7 +336,7 @@ async function draw() {
         </div>
         <div class="bg-controls" id="bgControls" ${chatBgUrl ? '' : 'hidden'}>
           <label class="toggle-row">
-            <span>Show in chat</span>
+            <span>Show across app</span>
             <input type="checkbox" class="switch" id="bgEnabled" ${bgCfg.enabled ? 'checked' : ''}>
           </label>
           <label>
@@ -465,7 +465,7 @@ async function draw() {
         chatBgUrl = dataUrl;
         bgCfg = { ...bgCfg, enabled: true };
         commitBg();
-        toast('Chat background updated');
+        toast('Background image updated');
       } catch (e: any) {
         toast(e?.message ?? 'Could not load image.');
       }
@@ -474,7 +474,7 @@ async function draw() {
       await clearChatBgImage();
       chatBgUrl = null;
       syncBgUI();
-      toast('Chat background removed');
+      toast('Background image removed');
     };
     bgEnabled.onchange = () => { bgCfg.enabled = bgEnabled.checked; commitBg(); };
     bgBlur.oninput = () => { bgCfg.blur = Number(bgBlur.value); commitBg(); };
