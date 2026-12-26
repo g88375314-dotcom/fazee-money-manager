@@ -305,9 +305,20 @@ export async function chat(screen: HTMLElement, c: Ctx) {
       }
     };
 
+    // 0. Suggest category / sub-category / budget chat commands when user starts one
+    if (/^(?:add|create|make|move|put|set|change|update|rename|delete|remove|hide|increase|decrease)\b/.test(low) && !/^(?:paid|spent|bought|gave)\b/.test(low)) {
+      if (/\b(?:cat|sub|inside|under)\b/.test(low)) {
+        push({ kind: 'cat', label: 'Add X as a sub category inside Y', insert: 'as a sub category inside ' });
+      }
+      if (/\b(?:bud|limit)\b/.test(low)) {
+        push({ kind: 'cat', label: 'Change budget to amount', insert: 'budget to ' });
+        push({ kind: 'cat', label: 'Set budget for category', insert: 'for ' });
+      }
+    }
+
     // 1. Detect if user mentions a brand-new account (e.g. "5000 in ubl account")
     const maybeNewAcc = detectNewAccount(raw, accounts.map((a) => a.name));
-    if (maybeNewAcc) {
+    if (maybeNewAcc && !/^(?:add|create|rename|move|put|delete|remove|hide)\s+(?:a\s+|new\s+)?(?:category|sub)/.test(low)) {
       push({ kind: 'newacc', label: `+ New account: ${maybeNewAcc}`, insert: '' });
     }
 
