@@ -160,20 +160,40 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
   const overall = own(null);
 
   const line = (key: string, name: string, used: number, limit: number, body: string, level: number) => {
-    const percent = limit ? Math.round((used / limit) * 100) : 0;
-    const tone = level === 0 && limit ? (used > limit ? 'neg' : percent >= 80 ? 'warn' : 'pos') : '';
-    const meterCls = used > limit ? 'over' : percent >= 80 ? 'warn' : '';
-    return `<div class="budget level${level}" ${tone ? `data-tone="${tone}"` : ''}><button class="head" data-open="${key}" aria-expanded="${open.has(key)}">
-      <span><b>${c.esc(name)} ${open.has(key) ? '▴' : '▾'}</b><small>${c.rs(limit)}</small></span>
-      <span class="meter ${meterCls}"><i style="width:${Math.min(100, Math.max(0, percent))}%"></i>
-        <u style="left:${passed}%" title="Today"></u><em>${percent}%</em></span>
-      <span class="figures"><span>Spent ${c.rs(used)}</span><span>${used > limit ? 'Over ' + c.rs(used - limit) : c.rs(limit - used) + ' left'}</span></span>
-      </button>${open.has(key) ? body : ''}</div>`;
+    const isOpen = open.has(key);
+    const hasLimit = limit > 0;
+    const percent = hasLimit ? Math.round((used / limit) * 100) : 0;
+    const isOver = hasLimit && used > limit;
+    const tone = level === 0 && hasLimit ? (isOver ? 'neg' : percent >= 80 ? 'warn' : 'pos') : '';
+    const meterCls = isOver ? 'over' : percent >= 80 ? 'warn' : '';
+    const chev = `<span class="bh-chev" aria-hidden="true">${isOpen ? '▴' : '▾'}</span>`;
+    const inner = hasLimit
+      ? `<span class="bh-top">
+          <span class="bh-title"><b>${c.esc(name)}</b>${chev}</span>
+          <span class="bh-amt nowrap">${c.rs(limit)}</span>
+        </span>
+        <span class="meter-wrap">
+          <span class="meter ${meterCls}"><i style="width:${Math.min(100, Math.max(0, percent))}%"></i><u style="left:${passed}%" title="Today"></u></span>
+          <em class="meter-pct ${meterCls}">${percent}%</em>
+        </span>
+        <span class="figures">
+          <span>Spent <strong class="nowrap">${c.rs(used)}</strong></span>
+          <span class="nowrap ${isOver ? 'fig-over' : 'fig-left'}">${isOver ? 'Over ' + c.rs(used - limit) : c.rs(limit - used) + ' left'}</span>
+        </span>`
+      : `<span class="bh-top">
+          <span class="bh-title"><b>${c.esc(name)}</b>${chev}</span>
+          <span class="bh-amt nowrap">${c.rs(used)}</span>
+        </span>
+        <span class="figures">
+          <span>No limit set</span>
+          <span class="nowrap">${level === 0 ? 'Use “Set total” below' : 'Spent this period'}</span>
+        </span>`;
+    return `<div class="budget level${level}" ${tone ? `data-tone="${tone}"` : ''}><button type="button" class="head" data-open="${key}" aria-expanded="${isOpen}">${inner}</button>${isOpen ? body : ''}</div>`;
   };
-  const list = (rows: any[]) => rows.map((t) => `<div class="row"><span><b>${c.rs(t.amount)}</b> · ${c.esc(t.category)}
+  const list = (rows: any[]) => rows.map((t) => `<div class="row"><span><b class="nowrap">${c.rs(t.amount)}</b> · ${c.esc(t.category)}
     <small>${t.date.slice(0, 10)}${t.comment ? ' · ' + c.esc(t.comment) : ''}</small></span>
     <button class="icon-btn sm" data-entry="${t.id}" title="Edit entry" aria-label="Edit entry">${icons.pencil}</button></div>`).join('')
-    || '<small>No entries in this period.</small>';
+    || '<small class="budget-empty">No entries in this period.</small>';
 
   // Pencil to edit + three-dots menu for rename / + sub-category / remove
   const tools = (id: number | null, group: boolean) => `<div class="budget-tools">
@@ -200,13 +220,19 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
     const items = [...byAcc.values()].sort((a, b) => b.total - a.total);
     const invOpen = open.has('invest-transfers');
     const subRows = items.map((it) => `<div class="sub-cat-row">
-      <div class="row"><span><b>${c.esc(it.name)}</b> <small>Transferred ${c.rs(it.total)} · ${it.rows.length} ${it.rows.length === 1 ? 'entry' : 'entries'}</small></span></div>
+      <div class="row"><span><b>${c.esc(it.name)}</b> <small>Transferred <span class="nowrap">${c.rs(it.total)}</span> · ${it.rows.length} ${it.rows.length === 1 ? 'transfer' : 'transfers'}</small></span></div>
       ${list(it.rows)}
     </div>`).join('');
-    return `<div class="budget level1" data-tone="vault">
-      <button class="head" data-open="invest-transfers" aria-expanded="${invOpen}">
-        <span><b>Savings & Investments ${invOpen ? '▴' : '▾'}</b><small>Included in budget</small></span>
-        <span class="figures"><span>Transferred ${c.rs(investTotal)}</span><span>Counts as expense</span></span>
+    return `<div class="budget level1 budget-vault" data-tone="vault">
+      <button type="button" class="head" data-open="invest-transfers" aria-expanded="${invOpen}">
+        <span class="bh-top">
+          <span class="bh-title"><b>Savings &amp; Investments</b><span class="bh-chev" aria-hidden="true">${invOpen ? '▴' : '▾'}</span></span>
+          <span class="bh-amt tone-amt nowrap">${c.rs(investTotal)}</span>
+        </span>
+        <span class="figures">
+          <span class="bh-meta"><span class="bh-badge">Budgeted</span><span>Counts as expense</span></span>
+          <span class="nowrap">${investEntries.length} ${investEntries.length === 1 ? 'transfer' : 'transfers'}</span>
+        </span>
       </button>
       ${invOpen ? subRows : ''}
     </div>`;
@@ -388,9 +414,9 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
 
   const hasTotal = !!overall || upcomingTotals.length > 0;
   const shownTotalUsed = overall ? overall.used : (total(groups.flatMap((x) => x.rows)) + investTotal);
-  box.innerHTML = `<small>Current period · ${shortDate(from)} – ${shortDate(to)}</small>
+  box.innerHTML = `<small class="budget-period">Current period · ${shortDate(from)} – ${shortDate(to)}</small>
     ${line('total', 'Total budget', shownTotalUsed, limit, body, 0)}
-    ${overall ? `<small>Assigned: ${c.rs(assigned)} · ${limit >= assigned ? 'Unassigned' : 'Over total by'}: ${c.rs(Math.abs(limit - assigned))}${investTotal > 0 ? ` · Includes ${c.rs(investTotal)} saved/invested` : ''}</small>` : ''}
+    ${overall ? `<small class="budget-summary-line">Assigned: <span class="nowrap">${c.rs(assigned)}</span> · ${limit >= assigned ? 'Unassigned' : 'Over total by'}: <span class="nowrap">${c.rs(Math.abs(limit - assigned))}</span>${investTotal > 0 ? ` · Includes <span class="nowrap">${c.rs(investTotal)}</span> saved/invested` : ''}</small>` : ''}
     ${upcomingCard}
     <div class="actions">
       <button class="primary" data-add="0">${icons.plus} Category</button>
