@@ -1,16 +1,25 @@
-import { accTone, entryTone, uiConfirm, uiSay, spentLabel } from './ui';
+import { accTone, attachOverlayDismiss, entryTone, uiConfirm, uiSay, spentLabel } from './ui';
 import { all, batch, run } from './db';
 import { icons } from './icons';
-import { parse, Item, Result } from './parser';
+import { CATS, detectNewAccount, parse, Item, Result } from './parser';
 import { translate } from './words';
 import { accountSheet } from './extras';
+import { ACCOUNT_KIND_LABEL, type AccountKind } from './cards';
 import { apply, card, detect, revert } from './powers';
 import { aiError, isQuestion, localQuery, retry } from './ai';
 import { UDHAAR, parseUdhaar, people, unclear } from './udhaar';
 import { safeJsonParse } from './utils';
 
-type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string;
-  balances: () => Promise<any[]>; add: () => void; edit: (row: any) => void; refresh: () => Promise<void> };
+type Ctx = {
+  esc: (s: unknown) => string;
+  rs: (p: number) => string;
+  now: () => string;
+  balances: () => Promise<any[]>;
+  add: () => void;
+  edit: (row: any) => void;
+  refresh: () => Promise<void>;
+};
+
 const TYPES = ['expense', 'income', 'transfer', 'refund', 'fee'];
 const UDHAAR_TYPES = ['lend', 'receive', 'borrow', 'repay'];
 const TYPE_LABEL: Record<string, string> = {
@@ -25,6 +34,51 @@ const TYPE_LABEL: Record<string, string> = {
 
 let allAccounts = false;
 
+function attachLongPress(el: HTMLElement, onTrigger: (clientX: number, clientY: number) => void) {
+  let timer: number | undefined;
+  let startX = 0;
+  let startY = 0;
+  let fired = false;
+
+  const cancel = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    el.classList.remove('pressing');
+  };
+
+  el.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    startX = e.clientX;
+    startY = e.clientY;
+    fired = false;
+    el.classList.add('pressing');
+    timer = window.setTimeout(() => {
+      fired = true;
+      el.classList.remove('pressing');
+      navigator.vibrate?.(18);
+      onTrigger(startX, startY);
+    }, 420);
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (timer && (Math.abs(e.clientX - startX) > 10 || Math.abs(e.clientY - startY) > 10)) cancel();
+  });
+  el.addEventListener('pointerup', cancel);
+  el.addEventListener('pointercancel', cancel);
+  el.addEventListener('pointerleave', cancel);
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    cancel();
+    onTrigger(e.clientX, e.clientY);
+  });
+  el.addEventListener('click', (e) => {
+    if (fired) {
+      e.preventDefault();
+      e.stopPropagation();
+      fired = false;
+    }
+  }, true);
+}
+
 export async function chat(screen: HTMLElement, c: Ctx) {
   const accounts = await c.balances();
   const kinds = await all('SELECT id, name, kind, parent FROM categories WHERE hidden=0 ORDER BY name');
@@ -32,7 +86,7 @@ export async function chat(screen: HTMLElement, c: Ctx) {
   const cats: string[] = mainCats.map((r) => r.name);
   const allNames: string[] = kinds.map((r) => r.name);
   const childrenOf = (mainName: string) => {
-    const p = mainCats.find((k) => k.name === mainName);
+    const p = mainCats.find((k) => k.name.toLowerCase() === mainName.toLowerCase());
     return p ? kinds.filter((k) => k.parent === p.id).map((k) => k.name) : [];
   };
   const fits = (name: string, type: string) => {
@@ -47,7 +101,7 @@ export async function chat(screen: HTMLElement, c: Ctx) {
   const select = (cls: string, list: [string | number, string][], value: unknown) =>
     `<select class="${cls}">${list.map(([v, l]) =>
       `<option value="${c.esc(v)}" ${v === value ? 'selected' : ''}>${c.esc(l)}</option>`).join('')}</select>`;
-  const accList = accounts.map((a): [number, string] => [a.id, a.name]);
+  const accList = accounts.map((a): [string | number, string] => [a.id, a.kind === 'credit' ? `${a.name} (Card)` : a.name]);
   const accName = (id: number | null) => accounts.find((a) => a.id === id)?.name ?? '';
   const catName = (id: number | null) => kinds.find((k) => k.id === id)?.name ?? '';
 
@@ -60,7 +114,6 @@ export async function chat(screen: HTMLElement, c: Ctx) {
   const commands: Record<number, string> = {};
   for (const m of messages) if (m.status === 'cmd' || m.status === 'applied') commands[m.id] = await card(m, c, accounts, c.now());
   const todays = spends.filter((t) => t.d === c.now().slice(0, 10));
-  // Same amount and type saved in the last 10 minutes.
   const twice = (m: any, items: any[]) => items.some((i) => saved.some((t) => t.amount === i.amount && t.type === i.type
     && Math.abs(Date.parse(m.created) - Date.parse(t.date)) <= 600000));
   const words = await all('SELECT * FROM dictionary');
@@ -72,10 +125,6 @@ export async function chat(screen: HTMLElement, c: Ctx) {
       return `<div class="done-details" hidden>
         <div class="done-detail-row"><span>Status</span><b>Removed from ledger</b></div>
         <div class="done-detail-row"><span>Date</span><b>${c.esc((m.created ?? '').replace('T', ' '))}</b></div>
-        <div class="actions">
-          <button class="icon-btn sm" data-undo="${m.id}" title="Restore as draft" aria-label="Restore as draft">${icons.undo}</button>
-          <button class="icon-btn sm danger" data-drop="${m.id}" title="Delete" aria-label="Delete">${icons.trash}</button>
-        </div>
       </div>`;
     }
     const itemsHtml = rows.map((t) => {
@@ -93,20 +142,13 @@ export async function chat(screen: HTMLElement, c: Ctx) {
         <div class="done-detail-row"><span>Date</span><b>${c.esc((t.date ?? '').replace('T', ' '))}</b></div>
         ${t.comment ? `<div class="done-detail-row"><span>Note</span><b>${c.esc(t.comment)}</b></div>` : ''}`;
     }).join('');
-    return `<div class="done-details" hidden>
-      ${itemsHtml}
-      <div class="actions">
-        <button class="icon-btn sm" data-undo="${m.id}" title="Undo entry" aria-label="Undo entry">${icons.undo}</button>
-        <button class="icon-btn sm danger" data-del-msg="${m.id}" title="Delete entry" aria-label="Delete entry">${icons.trash}</button>
-      </div>
-    </div>`;
+    return `<div class="done-details" hidden>${itemsHtml}</div>`;
   };
 
   const reply = (m: any) => {
     if (commands[m.id]) return commands[m.id];
     if (m.status === 'question') {
       const q = localQuery(m.text, c.now().slice(0, 10)) ?? safeJsonParse<{ term: string; from: string; to: string } | null>(m.ai, null);
-      // The app does the arithmetic, never the AI.
       const total = q && spends.filter((t) => t.d.slice(0, q.from.length) >= q.from && t.d.slice(0, q.to.length) <= q.to
         && t.words.includes(String(q.term ?? '').toLowerCase())).reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0);
       return `<div class="card" data-tone="info">${q ? `${c.esc(q.term || 'All spending')} (${c.esc(q.from)}${q.to !== q.from ? ' to ' + c.esc(q.to) : ''}): <b class="tone-amt">${c.rs(total)}</b>`
@@ -125,13 +167,9 @@ export async function chat(screen: HTMLElement, c: Ctx) {
       const detail = rows.length
         ? [rows.map((t) => c.rs(t.amount)).join(' + '), tag].filter(Boolean).join(' · ')
         : 'Removed';
-      return `<div class="done-wrap">
-        <div class="done-bar" ${tone ? `data-tone="${tone}"` : ''}>
+      return `<div class="done-wrap" data-done-msg="${m.id}">
+        <div class="done-bar" ${tone ? `data-tone="${tone}"` : ''} role="button" tabindex="0" aria-label="${c.esc(detail)}. Hold for edit menu">
           <span class="done-summary">${rows.length ? icons.check : ''}<span class="${tone ? 'tone-amt' : ''}">${c.esc(detail)}</span></span>
-          <div class="done-actions">
-            <button class="icon-btn sm" ${rows.length ? `data-edit-msg="${m.id}"` : `data-undo="${m.id}"`} title="Edit entry" aria-label="Edit entry">${icons.pencil}</button>
-            <button class="icon-btn sm chev-btn" data-details="${m.id}" title="Entry details" aria-label="Entry details" aria-expanded="false">${icons.chevron}</button>
-          </div>
         </div>
         ${renderDetails(m, rows)}
       </div>`;
@@ -147,7 +185,6 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     if (!r.items.length) return `<div class="card" data-tone="warn">Pending. ${c.esc(r.why)}<div class="actions"><button data-drop="${m.id}">Dismiss</button></div></div>`;
     const draftTone = entryTone(r.items[0]?.type ?? '') || 'info';
     return `<div class="card" data-tone="${draftTone}" data-msg="${m.id}">${twice(m, r.items) ? '<small>⚠ You saved the same amount a few minutes ago.</small>' : ''}${r.items.map((i) => {
-      // similar names: leave blank so the user chooses
       const needle = (i.person ?? '').trim().toLowerCase();
       const like = needle ? persons.filter((x) => x.name.toLowerCase().startsWith(needle)) : [];
       const exact = needle ? like.find((x) => x.name.toLowerCase() === needle) : undefined;
@@ -159,16 +196,31 @@ export async function chat(screen: HTMLElement, c: Ctx) {
       const chosenSub = matchedCat?.parent ? matchedCat.name : '';
       const names = [...new Set([...cats.filter((n) => fits(n, i.type)), ...(parentCat || !i.category ? [chosenMain] : [i.category])])];
       const subs = childrenOf(chosenMain);
-      return `<fieldset data-type="${i.type}" data-date="${i.date}" data-guess="${c.esc(i.category || 'Other')}">
+      const newAccName = i.newAccount && !accounts.some((a) => a.name.toLowerCase() === i.newAccount!.toLowerCase()) ? i.newAccount : '';
+      const accOpts: [string | number, string][] = newAccName
+        ? [[`__new__:${newAccName}`, `${newAccName} (new)`], ...accList]
+        : accList;
+      const newAccEsc = newAccName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const isTransferIntoNew = Boolean(newAccName) && i.type === 'transfer'
+        && !new RegExp(`\\bfrom\\s+(?:my\\s+)?${newAccEsc}\\b`, 'i').test(m.text);
+      const chosenAcc = newAccName && !isTransferIntoNew ? `__new__:${newAccName}` : i.acc;
+      const chosenDest = isTransferIntoNew ? `__new__:${newAccName}` : i.to;
+      const inferredKind: AccountKind = /card|visa|master/i.test(newAccName) ? 'credit'
+        : /cash/i.test(newAccName) ? 'cash'
+          : /saving|fund/i.test(newAccName) ? 'savings' : 'bank';
+      return `<fieldset data-type="${i.type}" data-date="${i.date}" data-guess="${c.esc(i.category || 'Other')}" data-newacc="${c.esc(newAccName)}">
         <b>${c.rs(i.amount)}</b> <small>${i.date.replace('T', ' ')}</small>
         ${i.type ? '' : '<small>What was this?</small>'}
         <div class="chips">${(udhaar ? Object.keys(UDHAAR) : TYPES).map((t) =>
           `<button data-type="${t}" aria-pressed="${t === i.type}">${UDHAAR[t] ?? t}</button>`).join('')}</div>
         <label>Amount<input class="amount" inputmode="decimal" value="${i.amount / 100}"></label>
-        <label><span class="from">${spentLabel[i.type] ?? 'Account'}</span>${select('acc', accList, i.acc)}</label>
+        <label><span class="from">${spentLabel[i.type] ?? 'Account'}</span>${select('acc', accOpts, chosenAcc)}</label>
+        ${newAccName ? `<label class="newacckind-row">New account type (${c.esc(newAccName)})
+          ${select('newacckind', Object.entries(ACCOUNT_KIND_LABEL) as [string, string][], inferredKind)}
+        </label>` : ''}
         <label class="personrow" ${udhaar ? '' : 'hidden'}>Person ${like.length > 1 && !exact ? '(which one: ' + c.esc(like.map((x) => x.name).join(', ')) + '?)' : ''}
           <input class="person" value="${c.esc(person)}"></label>
-        <label class="to" ${udhaar || i.type !== 'transfer' ? 'hidden' : ''}>To${select('dest', accList, i.to)}</label>
+        <label class="to" ${udhaar || i.type !== 'transfer' ? 'hidden' : ''}>To${select('dest', accOpts, chosenDest)}</label>
         <label class="catrow" ${udhaar || ['transfer', 'fee'].includes(i.type) ? 'hidden' : ''}>Category${select('cat', names.map((n) => [n, allNames.includes(n) ? n : n + ' (new)']), chosenMain)}</label>
         <label class="subrow" ${udhaar || ['transfer', 'fee'].includes(i.type) || !subs.length ? 'hidden' : ''}>Sub-category${select('subcat', [['', `General (${chosenMain})`], ...subs.map((s): [string, string] => [s, s])], chosenSub)}</label>
         <label>Comment<input class="note" value="${c.esc(i.comment)}"></label></fieldset>`;
@@ -179,7 +231,15 @@ export async function chat(screen: HTMLElement, c: Ctx) {
   const accStrip = document.getElementById('accStrip');
   if (accStrip) {
     accStrip.hidden = false;
-    accStrip.innerHTML = `<ul class="balances">${accounts.map((a) => `<li data-acc="${a.id}" data-tone="${accTone(a.name, a.balance)}" role="button" tabindex="0"><span>${c.esc(a.name)}</span><b class="tone-amt">${c.rs(a.balance)}</b></li>`).join('')}</ul>`;
+    accStrip.innerHTML = `<ul class="balances">${accounts.map((a) => {
+      const isCard = a.kind === 'credit';
+      const owed = Math.max(0, -(Number(a.balance) || 0));
+      const tone = isCard ? (owed > 0 ? 'warn' : 'pos') : accTone(a.name, a.balance);
+      return `<li data-acc="${a.id}" data-tone="${tone}" role="button" tabindex="0">
+        <span>${isCard ? 'Card · ' : ''}${c.esc(a.name)}</span>
+        <b class="tone-amt">${isCard ? (owed > 0 ? `${c.rs(owed)} due` : 'Paid') : c.rs(a.balance)}</b>
+      </li>`;
+    }).join('')}</ul>`;
     const cards = [...accStrip.querySelectorAll<HTMLElement>('[data-acc]')];
     if (cards.length > 3) {
       const toggle = document.createElement('button');
@@ -205,10 +265,11 @@ export async function chat(screen: HTMLElement, c: Ctx) {
   }
 
   screen.innerHTML = `${pending ? `<small>${pending} pending</small>` : ''}${aiError ? `<div class="ai-err-row" role="alert"><small class="error">${c.esc(aiError)}</small><button type="button" id="aiRetry">Retry</button></div>` : ''}
-    ${messages.map((m) => `<div class="chat-item"><p class="bubble mine">${c.esc(m.text)}</p>${reply(m)}</div>`).join('')
-      || '<p class="bubble">Try: “Paid 500 cash for petrol”.</p>'}
+    ${messages.map((m) => `<div class="chat-item" data-chat-id="${m.id}" data-status="${m.status}"><p class="bubble mine">${c.esc(m.text)}</p>${reply(m)}</div>`).join('')
+      || '<p class="bubble">Try: “Paid 500 cash for petrol” or “5000 in UBL account”. Hold any saved entry for edit options.</p>'}
     <button id="allok" hidden>Confirm all AI entries</button>
     ${c.now().slice(11, 13) >= '18' && todays.length ? `<div class="card" data-tone="vault">Today: ${todays.length} entries, <b class="tone-amt">${c.rs(todays.reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0))}</b> spent.</div>` : ''}
+    <div id="chatSuggest" class="suggest-bar" hidden aria-label="Smart suggestions"></div>
     <div class="chips">${chips.map((x) => `<button data-chip="${c.esc(x)}">${c.esc(x)}</button>`).join('')}</div>
     <datalist id="past">${chips.map((x) => `<option value="${c.esc(x)}">`).join('')}</datalist>
     <div class="composer idle"><button id="add" aria-label="Manual entry" title="Manual entry">${icons.plus}</button>
@@ -220,23 +281,218 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     screen.querySelectorAll<HTMLButtonElement>(sel).forEach((b) => (b.onclick = () => void fn(b)));
   const composer = screen.querySelector<HTMLElement>('.composer')!;
   const textInput = $('text');
+  const suggestBar = screen.querySelector<HTMLElement>('#chatSuggest')!;
+
+  /* Live smart suggestions while typing (Category, Sub-category, Account & New Account) */
+  const renderSuggestions = () => {
+    const raw = textInput.value.trim();
+    if (!raw) {
+      suggestBar.hidden = true;
+      suggestBar.innerHTML = '';
+      return;
+    }
+    const low = raw.toLowerCase();
+    const tokens = low.split(/\s+/);
+    const lastWord = tokens.at(-1) ?? '';
+    type Sug = { kind: 'cat' | 'sub' | 'acc' | 'newacc'; label: string; insert: string };
+    const list: Sug[] = [];
+    const seen = new Set<string>();
+    const push = (s: Sug) => {
+      const k = `${s.kind}:${s.label.toLowerCase()}`;
+      if (!seen.has(k) && list.length < 8) {
+        seen.add(k);
+        list.push(s);
+      }
+    };
+
+    // 1. Detect if user mentions a brand-new account (e.g. "5000 in ubl account")
+    const maybeNewAcc = detectNewAccount(raw, accounts.map((a) => a.name));
+    if (maybeNewAcc) {
+      push({ kind: 'newacc', label: `+ New account: ${maybeNewAcc}`, insert: '' });
+    }
+
+    // 2. Match category from keywords or existing names
+    const matchedMain = kinds.find((k) => !k.parent && low.includes(k.name.toLowerCase()))
+      ?? (() => {
+        const hit = CATS.find(([, re]) => re.test(low))?.[0];
+        return hit ? kinds.find((k) => k.name.toLowerCase() === hit.toLowerCase()) : undefined;
+      })();
+
+    // If a main category is active, surface its sub-categories immediately!
+    if (matchedMain) {
+      const subs = kinds.filter((k) => k.parent === matchedMain.id && !low.includes(k.name.toLowerCase()));
+      for (const s of subs.slice(0, 4)) push({ kind: 'sub', label: `${matchedMain.name} › ${s.name}`, insert: s.name });
+    }
+
+    // 3. Prefix/partial matches for categories & sub-categories
+    if (lastWord.length >= 2 && !/^\d/.test(lastWord)) {
+      for (const k of kinds) {
+        if (k.name.toLowerCase().includes(lastWord) && !low.includes(k.name.toLowerCase())) {
+          const parent = k.parent ? kinds.find((p) => p.id === k.parent)?.name : '';
+          push({
+            kind: k.parent ? 'sub' : 'cat',
+            label: parent ? `${parent} › ${k.name}` : k.name,
+            insert: k.name,
+          });
+        }
+      }
+    }
+
+    // 4. Suggest accounts (including credit cards) if not already mentioned
+    const hasAccMention = accounts.some((a) => low.includes(a.name.toLowerCase()));
+    if (!hasAccMention && !maybeNewAcc) {
+      for (const a of accounts.slice(0, 4)) {
+        const tag = a.kind === 'credit' ? ' (Card)' : a.kind === 'cash' ? '' : '';
+        push({ kind: 'acc', label: `${a.name}${tag}`, insert: `from ${a.name}` });
+      }
+    }
+
+    // 5. Fallback top categories if user typed an amount without a category
+    if (!matchedMain && /\d/.test(raw) && list.filter((x) => x.kind === 'cat').length < 2) {
+      for (const name of cats.slice(0, 3)) {
+        if (!low.includes(name.toLowerCase())) push({ kind: 'cat', label: name, insert: name });
+      }
+    }
+
+    if (!list.length) {
+      suggestBar.hidden = true;
+      suggestBar.innerHTML = '';
+      return;
+    }
+
+    const kindBadge: Record<Sug['kind'], string> = {
+      cat: 'Category',
+      sub: 'Sub',
+      acc: 'Account',
+      newacc: 'Auto-create',
+    };
+    suggestBar.hidden = false;
+    suggestBar.innerHTML = list.map((s, idx) =>
+      `<button type="button" class="sug-chip kind-${s.kind}" data-sug="${idx}" ${s.insert ? '' : 'data-info="1"'}>
+        <em>${kindBadge[s.kind]}</em> ${c.esc(s.label)}
+      </button>`).join('');
+    suggestBar.querySelectorAll<HTMLButtonElement>('[data-sug]').forEach((btn) => {
+      btn.onclick = () => {
+        const s = list[Number(btn.dataset.sug)];
+        if (!s || !s.insert) return;
+        const cur = textInput.value.trim();
+        // Replace trailing partial token if it matches start of inserted word
+        const parts = cur.split(/\s+/);
+        const last = parts.at(-1)?.toLowerCase() ?? '';
+        if (last.length >= 2 && s.insert.toLowerCase().startsWith(last)) {
+          parts[parts.length - 1] = s.insert;
+          textInput.value = parts.join(' ') + ' ';
+        } else {
+          textInput.value = `${cur} ${s.insert} `;
+        }
+        textInput.focus();
+        renderSuggestions();
+      };
+    });
+  };
+
   const expandComposer = (focusInput = true) => {
     composer.classList.remove('idle');
     if (focusInput && document.activeElement !== textInput) textInput.focus();
   };
   const collapseComposer = () => {
-    if (!textInput.value.trim()) composer.classList.add('idle');
+    if (!textInput.value.trim()) {
+      composer.classList.add('idle');
+      suggestBar.hidden = true;
+    }
   };
   composer.addEventListener('click', (e) => {
     if ((e.target as HTMLElement).closest('#add')) return;
     if (composer.classList.contains('idle')) expandComposer(true);
   });
-  textInput.addEventListener('focus', () => expandComposer(false));
+  textInput.addEventListener('focus', () => {
+    expandComposer(false);
+    renderSuggestions();
+  });
+  textInput.addEventListener('input', renderSuggestions);
   composer.addEventListener('focusout', () => {
     setTimeout(() => {
-      if (!composer.contains(document.activeElement)) collapseComposer();
-    }, 120);
+      if (!composer.contains(document.activeElement) && !suggestBar.contains(document.activeElement)) {
+        collapseComposer();
+      }
+    }, 150);
   });
+
+  /* Long-press floating context menu for confirmed chat entries */
+  const openEntryMenu = (msgId: number) => {
+    const m = messages.find((x) => x.id === msgId);
+    if (!m) return;
+    const rows = saved.filter((t) => t.message_id === msgId);
+    const first = rows[0];
+    const tag = first
+      ? (persons.find((p) => p.id === first.person_id)?.name
+        ?? catName(first.category_id)
+        ?? accName(first.from_acc ?? first.to_acc))
+      : '';
+    const title = rows.length
+      ? [rows.map((t) => c.rs(t.amount)).join(' + '), tag].filter(Boolean).join(' · ')
+      : 'Removed entry';
+
+    const wrap = screen.querySelector<HTMLElement>(`[data-done-msg="${msgId}"]`);
+    const details = wrap?.querySelector<HTMLElement>('.done-details');
+
+    const menu = document.createElement('div');
+    menu.className = 'ctx-backdrop';
+    menu.innerHTML = `<div class="ctx-menu" role="menu" aria-label="Entry options">
+      <div class="ctx-title"><b>${c.esc(title)}</b><small>${c.esc(m.text)}</small></div>
+      <button type="button" role="menuitem" data-ctx="details">${icons.info} ${details && !details.hidden ? 'Hide details' : 'View details'}</button>
+      ${rows.length ? `<button type="button" role="menuitem" data-ctx="edit">${icons.pencil} Edit entry</button>` : ''}
+      <button type="button" role="menuitem" data-ctx="undo">${icons.undo} ${rows.length ? 'Undo to draft' : 'Restore as draft'}</button>
+      <button type="button" role="menuitem" class="danger" data-ctx="del">${icons.trash} Delete</button>
+    </div>`;
+    const closeMenu = attachOverlayDismiss(menu, () => menu.remove());
+    menu.addEventListener('click', (e) => { if (e.target === menu) closeMenu(); });
+    menu.querySelectorAll<HTMLButtonElement>('[data-ctx]').forEach((btn) => {
+      btn.onclick = async () => {
+        const act = btn.dataset.ctx;
+        closeMenu();
+        if (act === 'details' && details) {
+          details.hidden = !details.hidden;
+        } else if (act === 'edit' && rows[0]) {
+          c.edit(rows[0]);
+        } else if (act === 'undo') {
+          await batch([
+            { statement: 'UPDATE transactions SET deleted=1 WHERE message_id=?', values: [msgId] },
+            { statement: "UPDATE messages SET status='pending' WHERE id=?", values: [msgId] },
+          ]);
+          await c.refresh();
+        } else if (act === 'del') {
+          if (rows.length && !await uiConfirm('Delete this entry?')) return;
+          await batch([
+            { statement: 'UPDATE transactions SET deleted=1 WHERE message_id=?', values: [msgId] },
+            { statement: "UPDATE messages SET status='dismissed' WHERE id=?", values: [msgId] },
+          ]);
+          await c.refresh();
+        }
+      };
+    });
+    document.body.append(menu);
+  };
+
+  screen.querySelectorAll<HTMLElement>('[data-done-msg]').forEach((wrap) => {
+    const msgId = Number(wrap.dataset.doneMsg);
+    const bar = wrap.querySelector<HTMLElement>('.done-bar')!;
+    const details = wrap.querySelector<HTMLElement>('.done-details');
+    const chatItem = wrap.closest<HTMLElement>('.chat-item');
+    const mineBubble = chatItem?.querySelector<HTMLElement>('.bubble.mine');
+    attachLongPress(bar, () => openEntryMenu(msgId));
+    if (mineBubble) attachLongPress(mineBubble, () => openEntryMenu(msgId));
+    bar.addEventListener('click', () => {
+      if (details) details.hidden = !details.hidden;
+    });
+    bar.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openEntryMenu(msgId);
+      }
+    });
+  });
+
   $('add').onclick = c.add;
   const aiRetry = screen.querySelector<HTMLButtonElement>('#aiRetry');
   if (aiRetry) aiRetry.onclick = () => { retry(); c.refresh(); };
@@ -270,11 +526,22 @@ export async function chat(screen: HTMLElement, c: Ctx) {
   screen.querySelectorAll<HTMLSelectElement>('fieldset .cat').forEach((sel) => {
     sel.onchange = () => syncSub(sel.closest('fieldset')!);
   });
+  screen.querySelectorAll<HTMLSelectElement>('fieldset .acc, fieldset .dest').forEach((sel) => {
+    sel.onchange = () => {
+      const f = sel.closest('fieldset')!;
+      const kindRow = f.querySelector<HTMLElement>('.newacckind-row');
+      if (!kindRow) return;
+      const a = f.querySelector<HTMLSelectElement>('.acc')?.value ?? '';
+      const d = f.querySelector<HTMLSelectElement>('.dest')?.value ?? '';
+      kindRow.hidden = !a.startsWith('__new__:') && !d.startsWith('__new__:');
+    };
+  });
 
   const send = async () => {
     const text = $('text').value.trim();
     if (!text) return;
     $('text').value = '';
+    suggestBar.hidden = true;
     const command = await detect(text, c.now());
     const short = shortcuts.find((s) => s.word === text.toLowerCase());
     const stored = short ? `${text}, ${short.text}` : text;
@@ -315,46 +582,41 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     await run("UPDATE messages SET status='dismissed' WHERE id=?", [b.dataset.drop]);
     await c.refresh();
   });
-  on('[data-details]', (b) => {
-    const details = b.closest('.done-wrap')?.querySelector<HTMLElement>('.done-details');
-    if (!details) return;
-    details.hidden = !details.hidden;
-    b.setAttribute('aria-expanded', String(!details.hidden));
-  });
-  on('[data-edit-msg]', (b) => {
-    const rows = saved.filter((t) => t.message_id === Number(b.dataset.editMsg));
-    if (rows[0]) c.edit(rows[0]);
-  });
-  on('[data-del-msg]', async (b) => {
-    if (!await uiConfirm('Delete this entry?')) return;
-    await batch([
-      { statement: 'UPDATE transactions SET deleted=1 WHERE message_id=?', values: [b.dataset.delMsg] },
-      { statement: "UPDATE messages SET status='dismissed' WHERE id=?", values: [b.dataset.delMsg] },
-    ]);
-    await c.refresh();
-  });
-  on('[data-undo]', async (b) => {
-    await batch([
-      { statement: 'UPDATE transactions SET deleted=1 WHERE message_id=?', values: [b.dataset.undo] },
-      { statement: "UPDATE messages SET status='pending' WHERE id=?", values: [b.dataset.undo] },
-    ]);
-    await c.refresh();
-  });
+
   const saveCard = async (b: HTMLButtonElement): Promise<boolean> => {
     const cardEl = b.closest('[data-msg]');
     if (!cardEl) return false;
     const set: { statement: string; values: unknown[] }[] = [];
+    const createdAccs = new Set<string>();
     for (const f of cardEl.querySelectorAll('fieldset')) {
-      const v = (cls: string) => f.querySelector<HTMLInputElement>('.' + cls)!.value;
+      const v = (cls: string) => f.querySelector<HTMLInputElement>('.' + cls)?.value ?? '';
       const type = f.querySelector<HTMLElement>('[aria-pressed="true"]')?.dataset.type;
       const amount = Math.round(Number(v('amount').replace(/,/g, '')) * 100);
       const isUdhaar = UDHAAR_TYPES.includes(type ?? '');
-      const from = ['expense', 'fee', 'transfer', 'lend', 'repay'].includes(type!) ? Number(v('acc')) : null;
-      const to = type === 'transfer' ? Number(v('dest')) : ['income', 'refund', 'receive', 'borrow'].includes(type!) ? Number(v('acc')) : null;
-      if (!type || !Number.isFinite(amount) || !(amount > 0) || from === to) {
+      const rawFrom = ['expense', 'fee', 'transfer', 'lend', 'repay'].includes(type!) ? v('acc') : '';
+      const rawTo = type === 'transfer' ? v('dest') : ['income', 'refund', 'receive', 'borrow'].includes(type!) ? v('acc') : '';
+      if (!type || !Number.isFinite(amount) || !(amount > 0) || (rawFrom && rawTo && rawFrom === rawTo)) {
         await uiSay('Choose a type, an amount and two different accounts for transfers.');
         return false;
       }
+      const newAccKind = (f.querySelector<HTMLSelectElement>('.newacckind')?.value ?? 'bank') as AccountKind;
+      const ensureAcc = (raw: string) => {
+        if (!raw.startsWith('__new__:')) return;
+        const name = raw.slice('__new__:'.length).trim();
+        if (!name || createdAccs.has(name.toLowerCase())) return;
+        createdAccs.add(name.toLowerCase());
+        set.push({
+          statement: 'INSERT INTO accounts(name, opening, hidden, kind) SELECT ?, 0, 0, ? WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE lower(name)=lower(?))',
+          values: [name, newAccKind, name],
+        });
+      };
+      ensureAcc(rawFrom);
+      ensureAcc(rawTo);
+      const fromExpr = !rawFrom ? 'NULL' : rawFrom.startsWith('__new__:') ? '(SELECT id FROM accounts WHERE lower(name)=lower(?) LIMIT 1)' : '?';
+      const toExpr = !rawTo ? 'NULL' : rawTo.startsWith('__new__:') ? '(SELECT id FROM accounts WHERE lower(name)=lower(?) LIMIT 1)' : '?';
+      const fromVals = !rawFrom ? [] : [rawFrom.startsWith('__new__:') ? rawFrom.slice('__new__:'.length).trim() : Number(rawFrom)];
+      const toVals = !rawTo ? [] : [rawTo.startsWith('__new__:') ? rawTo.slice('__new__:'.length).trim() : Number(rawTo)];
+
       const sub = f.querySelector<HTMLSelectElement>('.subcat')?.value ?? '';
       const category = ['expense', 'income', 'refund'].includes(type) ? (sub || v('cat')) : null;
       const person = isUdhaar ? (f.querySelector<HTMLInputElement>('.person')?.value.trim() ?? '') : null;
@@ -371,8 +633,8 @@ export async function chat(screen: HTMLElement, c: Ctx) {
       }
       set.push({
         statement: `INSERT INTO transactions(type,amount,from_acc,to_acc,category_id,comment,date,message_id,person_id)
-          VALUES(?,?,?,?,(SELECT id FROM categories WHERE name=?),?,?,?,(SELECT id FROM people WHERE name=?))`,
-        values: [type, amount, from, to, category, v('note').trim(), f.dataset.date, Number(b.dataset.ok), person],
+          VALUES(?,?,${fromExpr},${toExpr},(SELECT id FROM categories WHERE name=?),?,?,?,(SELECT id FROM people WHERE name=?))`,
+        values: [type, amount, ...fromVals, ...toVals, category, v('note').trim(), f.dataset.date, Number(b.dataset.ok), person],
       });
     }
     b.disabled = true;
@@ -393,4 +655,3 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     else allOkBtn.disabled = false;
   };
 }
-

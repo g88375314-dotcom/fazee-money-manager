@@ -3,8 +3,16 @@ import { App } from '@capacitor/app';
 import { icons } from './icons';
 import { all, run } from './db';
 import { attachOverlayDismiss, uiConfirm, uiPrompt, uiSay } from './ui';
+import { cardDueLabel, cardMetrics, cardModal, payCardModal } from './cards';
 
-type Fmt = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string; balances: () => Promise<any[]>; refresh: () => Promise<void> };
+type Fmt = {
+  esc: (s: unknown) => string;
+  rs: (p: number) => string;
+  now: () => string;
+  balances: () => Promise<any[]>;
+  refresh: () => Promise<void>;
+  edit?: (row: any) => void;
+};
 
 export async function editBalance(id: number, c: Fmt) {
   const a = (await c.balances()).find((x) => x.id === id);
@@ -22,24 +30,103 @@ export async function editBalance(id: number, c: Fmt) {
 export async function accountSheet(id: number, c: Fmt) {
   const a = (await c.balances()).find((x) => x.id === id);
   if (!a) return uiSay('That account is hidden or no longer exists.');
-  const rows = await all(`SELECT t.*, g.name category, p.name person FROM transactions t
+  const isCard = a.kind === 'credit';
+  const rows = await all(`SELECT t.*, g.name category, p.name person, f.name source, d.name target FROM transactions t
     LEFT JOIN categories g ON g.id=t.category_id LEFT JOIN people p ON p.id=t.person_id
-    WHERE t.deleted=0 AND (t.from_acc=? OR t.to_acc=?) ORDER BY t.date DESC`, [id, id]);
+    LEFT JOIN accounts f ON f.id=t.from_acc LEFT JOIN accounts d ON d.id=t.to_acc
+    WHERE t.deleted=0 AND (t.from_acc=? OR t.to_acc=?) ORDER BY t.date DESC, t.id DESC`, [id, id]);
+  const today = c.now().slice(0, 10);
   const month = rows.filter((r) => r.date.startsWith(c.now().slice(0, 7)));
   const total = (list: any[]) => list.reduce((s, r) => s + r.amount, 0);
   const spends = month.filter((r) => r.from_acc === id && ['expense', 'fee'].includes(r.type));
+  const cm = isCard ? cardMetrics(a, rows, today) : null;
+  const dueInfo = cm ? cardDueLabel(cm) : null;
+  const shortD = (s: string) => new Date(s + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const utilCls = cm ? (cm.utilization >= 70 ? 'over' : cm.utilization >= 30 ? 'warn' : '') : '';
+
   const view = document.createElement('div');
   view.className = 'overlay top';
-  view.innerHTML = `<h2>${c.esc(a.name)}: ${c.rs(a.balance)}</h2>
-    <ul class="balances"><li data-tone="pos">In this month<b class="tone-amt">${c.rs(total(month.filter((r) => r.to_acc === id)))}</b></li>
-    <li data-tone="neg">Out this month<b class="tone-amt">${c.rs(total(month.filter((r) => r.from_acc === id)))}</b></li>
-    <li data-tone="warn">Biggest expense<b class="tone-amt">${c.rs(Math.max(0, ...spends.map((r) => r.amount)))}</b></li></ul>
-    <div class="actions"><button class="primary edit">${icons.pencil} Edit amount</button><button class="close">Close</button></div>
-    ${rows.slice(0, 100).map((r) => `<div class="card" data-tone="${r.to_acc === id ? 'pos' : 'neg'}"><b class="tone-amt">${r.to_acc === id ? '+' : '−'}${c.rs(r.amount)}</b> ${r.type}
-      ${c.esc(r.person ?? r.category ?? '')}<small>${r.date.replace('T', ' ')} ${c.esc(r.comment)}</small></div>`).join('') || '<p>No history yet.</p>'}`;
+  view.innerHTML = `<h2>${isCard ? `${icons.card} ` : ''}${c.esc(a.name)}${isCard && a.card_last4 ? ` <span class="cc-last4">•••• ${c.esc(a.card_last4)}</span>` : ''}: ${isCard ? c.rs(cm!.owed) + ' owed' : c.rs(a.balance)}</h2>
+    ${isCard && cm ? `
+      <div class="card" data-tone="${dueInfo!.tone}">
+        <div class="cc-head">
+          <div>
+            <b>Statement & due dates</b>
+            <small>Last statement: ${shortD(cm.lastStatement)} · Next: ${shortD(cm.nextStatement)}</small>
+          </div>
+          <span class="cc-badge" data-tone="${dueInfo!.tone}">${c.esc(dueInfo!.text)}</span>
+        </div>
+        <div class="cc-stats">
+          <div><small>Available</small><b>${c.rs(cm.available)}</b></div>
+          <div><small>Statement due</small><b>${c.rs(cm.statementDue)}</b></div>
+          <div><small>Unbilled</small><b>${c.rs(cm.unbilled)}</b></div>
+        </div>
+        <div class="cc-stats">
+          <div><small>Min payment</small><b>${c.rs(cm.minPayment)}</b></div>
+          <div><small>Credit limit</small><b>${cm.limit > 0 ? c.rs(cm.limit) : 'Not set'}</b></div>
+          <div><small>Est. monthly int.</small><b>${cm.estInterest > 0 ? c.rs(cm.estInterest) : 'Rs 0'}</b></div>
+        </div>
+        ${cm.limit > 0 ? `<span class="meter ${utilCls}"><i style="width:${Math.min(100, cm.utilization)}%"></i><em>${cm.utilization}% used</em></span>` : ''}
+        <div class="actions">
+          ${cm.owed > 0 ? `<button class="primary pay-card">Pay bill</button>` : ''}
+          <button class="edit">${icons.pencil} Edit card</button>
+          <button class="close">Close</button>
+        </div>
+      </div>
+      <details class="card" data-tone="info"><summary>Statement cycles (last 6 months)</summary>
+        ${cm.cycles.map((cy) => `<div class="row">
+          <span><b>${shortD(cy.start)} – ${shortD(cy.end)}</b><small>Payments ${c.rs(cy.payments)}${cy.refunds ? ` · Refunds ${c.rs(cy.refunds)}` : ''}</small></span>
+          <b>${c.rs(cy.spend)}</b>
+        </div>`).join('')}
+      </details>
+    ` : `
+      <ul class="balances"><li data-tone="pos">In this month<b class="tone-amt">${c.rs(total(month.filter((r) => r.to_acc === id)))}</b></li>
+      <li data-tone="neg">Out this month<b class="tone-amt">${c.rs(total(month.filter((r) => r.from_acc === id)))}</b></li>
+      <li data-tone="warn">Biggest expense<b class="tone-amt">${c.rs(Math.max(0, ...spends.map((r) => r.amount)))}</b></li></ul>
+      <div class="actions"><button class="primary edit">${icons.pencil} Edit amount</button><button class="close">Close</button></div>
+    `}
+    ${rows.slice(0, 100).map((r) => {
+      const flow = r.type === 'transfer' && r.source && r.target ? ` · ${c.esc(r.source)} → ${c.esc(r.target)}` : '';
+      return `<div class="card row acc-tx-row" data-tone="${r.to_acc === id ? 'pos' : 'neg'}" ${c.edit ? `data-edit-tx="${r.id}" role="button" tabindex="0"` : ''}>
+        <span><b class="tone-amt">${r.to_acc === id ? '+' : '−'}${c.rs(r.amount)}</b> ${c.esc(r.type)}
+          ${c.esc(r.person ?? r.category ?? '')}${flow}<small>${r.date.replace('T', ' ')}${r.comment ? ' · ' + c.esc(r.comment) : ''}</small></span>
+        ${c.edit ? `<button class="icon-btn sm" data-edit-tx-btn="${r.id}" title="Edit entry" aria-label="Edit entry">${icons.pencil}</button>` : ''}
+      </div>`;
+    }).join('') || '<p class="muted-note">No history yet.</p>'}`;
   const closeView = attachOverlayDismiss(view, () => view.remove());
   view.querySelector<HTMLButtonElement>('.close')!.onclick = closeView;
-  view.querySelector<HTMLButtonElement>('.edit')!.onclick = async () => { closeView(); await editBalance(id, c); };
+  view.querySelector<HTMLButtonElement>('.edit')!.onclick = async () => {
+    closeView();
+    if (isCard) cardModal(a, c);
+    else await editBalance(id, c);
+  };
+  view.querySelector<HTMLButtonElement>('.pay-card')?.addEventListener('click', () => {
+    closeView();
+    payCardModal(a, cm!, c, () => accountSheet(id, c));
+  });
+  if (c.edit) {
+    const openEdit = (txId: number) => {
+      const row = rows.find((r) => r.id === txId);
+      if (!row) return;
+      closeView();
+      c.edit!(row);
+    };
+    view.querySelectorAll<HTMLElement>('[data-edit-tx]').forEach((el) => {
+      el.onclick = () => openEdit(Number(el.dataset.editTx));
+      el.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openEdit(Number(el.dataset.editTx));
+        }
+      };
+    });
+    view.querySelectorAll<HTMLButtonElement>('[data-edit-tx-btn]').forEach((b) => {
+      b.onclick = (e) => {
+        e.stopPropagation();
+        openEdit(Number(b.dataset.editTxBtn));
+      };
+    });
+  }
   document.body.append(view);
 }
 

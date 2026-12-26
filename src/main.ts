@@ -5,7 +5,8 @@ import { chat } from './chat';
 import { icons } from './icons';
 import { entryTone, uiConfirm, uiPrompt, uiSay, spentLabel } from './ui';
 import { backButton, dictionary, notesScreen } from './extras';
-import { setAccounts } from './parser';
+import { SUGGESTED_CATEGORIES, setAccounts } from './parser';
+import { ACCOUNT_KIND_LABEL, cardModal, type AccountKind } from './cards';
 import { editEntry, sheet } from './udhaar';
 import { debounce, esc, formatRs as rs, localNow as now, parsePaisa as paisa, rafThrottle, safeJsonParse } from './utils';
 import { backupDue, safetySettings, unlock, viewReceipt } from './safety';
@@ -111,7 +112,15 @@ let search = '';
 let filter = '';
 let limit = 100; // keeps History fast with thousands of entries
 
-const balances = async () => { const found = await all(`SELECT a.id, a.name, a.opening
+const balances = async () => { const found = await all(`SELECT a.id, a.name, a.opening,
+  COALESCE(a.kind,'bank') AS kind,
+  COALESCE(a.credit_limit,0) AS credit_limit,
+  COALESCE(a.statement_day,1) AS statement_day,
+  COALESCE(a.due_day,20) AS due_day,
+  COALESCE(a.apr,0) AS apr,
+  COALESCE(a.min_pay_pct,5) AS min_pay_pct,
+  COALESCE(a.card_last4,'') AS card_last4,
+  a.opening
   + COALESCE((SELECT SUM(amount) FROM transactions WHERE to_acc=a.id AND deleted=0),0)
   - COALESCE((SELECT SUM(amount) FROM transactions WHERE from_acc=a.id AND deleted=0),0) AS balance
   FROM accounts a WHERE COALESCE(a.hidden,0)=0 ORDER BY a.id`); setAccounts(found); return found; };
@@ -181,8 +190,16 @@ async function draw() {
   document.querySelectorAll<HTMLButtonElement>('nav button').forEach((b) =>
     b.setAttribute('aria-current', String(b.dataset.id === tab ? 'page' : false)));
   const cachedBudgets = await updateHeaderRing();
+  const historyBtn = $<HTMLButtonElement>('historyBtn');
+  const isSetupDone = Boolean(await setting('setup'));
+  historyBtn.hidden = !isSetupDone;
+  if (isSetupDone) {
+    historyBtn.innerHTML = icons.history;
+    historyBtn.setAttribute('aria-current', tab === 'history' ? 'page' : 'false');
+    historyBtn.onclick = () => { tab = tab === 'history' ? 'chat' : 'history'; render(); };
+  }
   applyChatBg(getChatBgCfg(), chatBgUrl, tab, isDark());
-  if (!(await setting('setup'))) {
+  if (!isSetupDone) {
     accStrip.hidden = true;
     accStrip.innerHTML = '';
     return setup();
@@ -193,12 +210,7 @@ async function draw() {
   }
   if (tab === 'chat') {
     await chat(screen, { esc, rs, now, balances, add: () => form(), edit: editRow, refresh: render });
-    const h = document.createElement('button');
-    h.textContent = 'View history ›';
-    h.className = 'link';
-    h.onclick = () => { tab = 'history'; render(); };
     if (await backupDue()) screen.insertAdjacentHTML('afterbegin', '<small class="muted-note">No backup in the last 7 days. Go to More › Back up.</small>');
-    screen.prepend(h);
     screen.scrollTop = screen.scrollHeight;
     readPending(now().slice(0, 10)).then((changed) => { if (changed && tab === 'chat') render(); });
   } else if (tab === 'history') {
@@ -253,7 +265,7 @@ async function draw() {
   } else if (tab === 'udhaar') {
     await udhaarScreen(screen, { esc, rs, now, refresh: render });
   } else if (tab === 'budget') {
-    await budgetScreen(screen, { esc, rs, now, refresh: render }, cachedBudgets);
+    await budgetScreen(screen, { esc, rs, now, refresh: render, balances, edit: editRow }, cachedBudgets);
   } else if (tab === 'stats') {
     await statsScreen(screen, { esc, rs, now, refresh: render });
   } else if (tab === 'notes') {
@@ -392,16 +404,30 @@ async function draw() {
           </div>
         </div>
       </details>
-      <details class="card"><summary>Accounts</summary>
-        <div class="actions"><button id="newacc">${icons.plus} Add account</button></div>
-        ${accs.map((a) => `<div class="card row"><span>${esc(a.name)}<br><b>${rs(a.balance)}</b></span>
-          <button class="icon-btn sm" data-accedit="${a.id}" title="Edit account" aria-label="Edit account">${icons.pencil}</button></div>`).join('')}
+      <details class="card"><summary>Accounts & Cards</summary>
+        <div class="actions">
+          <button id="newacc">${icons.plus} Add account</button>
+          <button class="primary" id="newcard">${icons.card} Credit card</button>
+        </div>
+        ${accs.map((a) => {
+          const isCard = a.kind === 'credit';
+          const owed = Math.max(0, -(Number(a.balance) || 0));
+          const kindLabel = ACCOUNT_KIND_LABEL[(a.kind as AccountKind) || 'bank'] ?? 'Bank';
+          return `<div class="card row"><span>${isCard ? `${icons.card} ` : ''}${esc(a.name)} <small class="acc-kind-tag">${esc(kindLabel)}${isCard && a.card_last4 ? ` ••${esc(a.card_last4)}` : ''}</small><br><b>${isCard ? `${rs(owed)} owed` : rs(a.balance)}</b></span>
+          <button class="icon-btn sm" data-accedit="${a.id}" title="Edit account" aria-label="Edit account">${icons.pencil}</button></div>`;
+        }).join('')}
       </details>
       <details class="card"><summary>Categories</summary>
         <div class="actions">
           <button id="new">${icons.plus} Expense category</button>
           <button id="newin">${icons.plus} Income source</button>
         </div>
+        ${(() => {
+          const missing = SUGGESTED_CATEGORIES.filter((s) => !cats.some((c) => c.name.toLowerCase() === s.name.toLowerCase()));
+          if (!missing.length) return '';
+          return `<div class="sug-cat-block"><small>Suggested categories (tap to add)</small><div class="chips">${missing.map((s) =>
+            `<button type="button" class="sug-cat-pill" data-add-sugcat="${esc(s.name)}" data-sug-kind="${s.kind}" data-sug-parent="${esc(s.parent ?? '')}">${icons.plus} ${esc(s.parent ? `${s.parent} › ${s.name}` : s.name)}</button>`).join('')}</div></div>`;
+        })()}
         ${topCats.map((c) => catRow(c, false) + cats.filter((s) => s.parent === c.id).map((s) => catRow(s, true)).join('')).join('')}
       </details>`;
     const gOn = screen.querySelector<HTMLInputElement>('#glassOn')!;
@@ -562,20 +588,25 @@ async function draw() {
       const n = (await uiPrompt('Income source name'))?.trim();
       if (n) { await run("INSERT OR IGNORE INTO categories(name,kind) VALUES(?,'income')", [n]); await render(); }
     };
+    const cardCtx = { esc, rs, now, balances, refresh: render };
+    $('newcard').onclick = () => cardModal(null, cardCtx);
     screen.querySelectorAll<HTMLButtonElement>('[data-accedit]').forEach((b) => (b.onclick = () => {
       const a = accs.find((x) => x.id === Number(b.dataset.accedit));
       if (!a) return;
+      if (a.kind === 'credit') { cardModal(a, cardCtx); return; }
       const view = sheet(`<h2>Edit account</h2>
         <label>Account name<input name="name" value="${esc(a.name)}"></label>
+        <label>Account type<select name="kind">${Object.entries(ACCOUNT_KIND_LABEL).map(([k, v]) => `<option value="${k}" ${(a.kind || 'bank') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
         <label>Current balance<input name="amount" inputmode="decimal" value="${a.balance / 100}"></label>
         ${a.id === 1 ? '' : `<div class="actions"><button class="drop danger">${icons.trash} Delete account</button></div>`}`);
       const get = (n: string) => view.querySelector<HTMLInputElement>(`[name=${n}]`)!.value;
       view.querySelector<HTMLButtonElement>('.ok')!.onclick = async () => {
         const name = get('name').trim();
+        const kind = (view.querySelector<HTMLSelectElement>('[name=kind]')?.value ?? 'bank') as AccountKind;
         const target = paisa(get('amount'));
         if (!name || !Number.isFinite(target)) return uiSay('Enter a valid name and number.');
         const ops: { statement: string; values: unknown[] }[] = [];
-        if (name !== a.name) ops.push({ statement: 'UPDATE accounts SET name=? WHERE id=?', values: [name, a.id] });
+        if (name !== a.name || kind !== a.kind) ops.push({ statement: 'UPDATE accounts SET name=?, kind=? WHERE id=?', values: [name, kind, a.id] });
         const diff = target - a.balance;
         if (diff) {
           ops.push({
@@ -586,7 +617,12 @@ async function draw() {
         if (ops.length) await batch(ops);
         view.remove();
         await render();
-        toast('Account updated');
+        if (kind === 'credit') {
+          const updated = (await balances()).find((x) => x.id === a.id);
+          if (updated) cardModal(updated, cardCtx);
+        } else {
+          toast('Account updated');
+        }
       };
       view.querySelector<HTMLButtonElement>('.drop')?.addEventListener('click', async () => {
         if (a.balance) return toast('Transfer the money out first.');
@@ -596,14 +632,39 @@ async function draw() {
         await render();
       });
     }));
-    $('newacc').onclick = async () => {
-      const name = (await uiPrompt('Account name'))?.trim();
-      if (!name) return;
-      const opening = paisa((await uiPrompt('Money in it now', '0')) ?? '');
-      if (!Number.isFinite(opening)) return toast('Not a number.');
-      await run('INSERT INTO accounts(name,opening) VALUES(?,?)', [name, opening]);
-      await render();
+    $('newacc').onclick = () => {
+      const view = sheet(`<h2>Add account</h2>
+        <label>Account name<input name="name" placeholder="e.g. UBL, Meezan, Easypaisa"></label>
+        <label>Account type<select name="kind">${Object.entries(ACCOUNT_KIND_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+        <label>Opening balance<input name="amount" inputmode="decimal" value="0"></label>`);
+      const kindSel = view.querySelector<HTMLSelectElement>('[name=kind]')!;
+      kindSel.onchange = () => {
+        if (kindSel.value === 'credit') {
+          view.remove();
+          cardModal(null, cardCtx);
+        }
+      };
+      view.querySelector<HTMLButtonElement>('.ok')!.onclick = async () => {
+        const name = view.querySelector<HTMLInputElement>('[name=name]')!.value.trim();
+        const kind = kindSel.value as AccountKind;
+        const opening = paisa(view.querySelector<HTMLInputElement>('[name=amount]')!.value || '0');
+        if (!name) return uiSay('Enter an account name.');
+        if (!Number.isFinite(opening)) return uiSay('Enter a valid number.');
+        await run('INSERT INTO accounts(name,opening,hidden,kind) VALUES(?,?,0,?)', [name, opening, kind]);
+        view.remove();
+        await render();
+        toast(`${name} added`);
+      };
     };
+    screen.querySelectorAll<HTMLButtonElement>('[data-add-sugcat]').forEach((b) => (b.onclick = async () => {
+      const name = b.dataset.addSugcat!;
+      const kind = b.dataset.sugKind || 'expense';
+      const parentName = b.dataset.sugParent || '';
+      const parent = parentName ? cats.find((c) => c.name.toLowerCase() === parentName.toLowerCase())?.id ?? null : null;
+      await run('INSERT OR IGNORE INTO categories(name,kind,parent) VALUES(?,?,?)', [name, kind, parent]);
+      await render();
+      toast(`${name} added`);
+    }));
     screen.querySelectorAll<HTMLButtonElement>('[data-catmenu]').forEach((b) => (b.onclick = () => {
       const menu = b.parentElement!.querySelector<HTMLElement>('.pop-menu');
       if (!menu) return;

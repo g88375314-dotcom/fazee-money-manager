@@ -4,8 +4,17 @@ import { icons } from './icons';
 import { uiSay, uiConfirm, uiPrompt } from './ui';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { all, batch, run, setting } from './db';
+import { renderCardsSection } from './cards';
+import { accountSheet } from './extras';
 
-type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string; refresh: () => Promise<void> };
+type Ctx = {
+  esc: (s: unknown) => string;
+  rs: (p: number) => string;
+  now: () => string;
+  refresh: () => Promise<void>;
+  balances?: () => Promise<any[]>;
+  edit?: (row: any) => void;
+};
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const date = (s: string) => new Date(s + 'T12:00');
 const addDays = (s: string, n: number) => { const d = date(s); d.setDate(d.getDate() + n); return iso(d); };
@@ -102,6 +111,7 @@ export async function budgetScreen(screen: HTMLElement, c: Ctx, prefetchedBudget
   const accs = await all('SELECT id, name FROM accounts WHERE COALESCE(hidden,0)=0');
   screen.innerHTML = `
     <div id="tree"></div>
+    <div id="cardsBox"></div>
     <details class="card" data-tone="warn"><summary>Recurring payments</summary>
       ${recurring.map((r) => `<div class="row"><span><b>${c.esc(r.name)}</b> · ${c.rs(r.amount)}<small>Next: ${r.next}</small></span>
         <div class="actions"><button class="icon-btn danger" data-stop="${r.id}" title="Remove" aria-label="Remove ${c.esc(r.name)}">${icons.trash}</button></div></div>`).join('') || '<small>No recurring payments yet.</small>'}
@@ -122,6 +132,11 @@ export async function budgetScreen(screen: HTMLElement, c: Ctx, prefetchedBudget
   const on = (sel: string, fn: (b: HTMLButtonElement) => unknown) =>
     screen.querySelectorAll<HTMLButtonElement>(sel).forEach((b) => (b.onclick = async () => { await fn(b); }));
   await budgetTree(el('tree'), c, budgets);
+  if (c.balances) {
+    const accRows = await c.balances();
+    const fullCtx = { ...c, balances: c.balances };
+    await renderCardsSection(el('cardsBox'), accRows, fullCtx, (id) => accountSheet(id, fullCtx));
+  }
 
   on('#addRecurring', async () => {
     const [name, next] = [el('rname').value.trim(), el('rnext').value];

@@ -3,6 +3,7 @@ import { nextSalary, period, status } from './budget';
 import { icons } from './icons';
 import { sheet } from './udhaar';
 import { attachOverlayDismiss, uiConfirm, uiPrompt, uiSay } from './ui';
+import { SUGGESTED_CATEGORIES } from './parser';
 
 type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string; refresh: () => Promise<void> };
 const open = new Set<string>(['total']);
@@ -197,7 +198,10 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
   </div>` : '';
 
   const unbudgeted = cats.filter((k) => !k.hidden && !own(k.id) && !upcoming.some((u) => u.category_id === k.id));
-  const unbudgetedCard = unbudgeted.length ? `<details class="card"><summary><span>Categories without budget (${unbudgeted.length})</span></summary>
+  const missingSugCats = SUGGESTED_CATEGORIES.filter((s) => s.kind === 'expense' && !cats.some((k) => k.name.toLowerCase() === s.name.toLowerCase())).slice(0, 6);
+  const unbudgetedCard = (unbudgeted.length || missingSugCats.length) ? `<details class="card"><summary><span>Categories without budget (${unbudgeted.length})</span></summary>
+    ${missingSugCats.length ? `<div class="sug-cat-block"><small>Quick-add suggested categories</small><div class="chips">${missingSugCats.map((s) =>
+      `<button type="button" class="sug-cat-pill" data-add-sugcat="${c.esc(s.name)}" data-parent="${c.esc(s.parent ?? '')}">${icons.plus} ${c.esc(s.parent ? `${s.parent} › ${s.name}` : s.name)}</button>`).join('')}</div></div>` : ''}
     ${unbudgeted.map((k) => {
       const parentName = k.parent ? cats.find((p) => p.id === k.parent)?.name : '';
       return `<div class="row"><span>${parentName ? `${c.esc(parentName)} › ` : ''}<b>${c.esc(k.name)}</b></span>
@@ -235,6 +239,12 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
     if (!menu) return;
     menu.hidden = !menu.hidden;
     b.setAttribute('aria-expanded', String(!menu.hidden));
+  });
+  on('add-sugcat', async (name, b) => {
+    const pName = b.dataset.parent ?? '';
+    const parent = pName ? cats.find((k) => k.name.toLowerCase() === pName.toLowerCase())?.id ?? null : null;
+    await run('INSERT OR IGNORE INTO categories(name,kind,parent) VALUES(?,?,?)', [name, 'expense', parent]);
+    await c.refresh();
   });
 
   const openBudgetModal = (cat: number | null, existing?: any, presetAmount?: number) => {

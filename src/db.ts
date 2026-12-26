@@ -45,6 +45,16 @@ UPDATE categories SET kind='both' WHERE name='Other';
 INSERT OR IGNORE INTO categories(name,kind) VALUES('Gift','income'),('Business','income');
 `, `
 ALTER TABLE categories ADD COLUMN parent INTEGER;
+`, `
+ALTER TABLE accounts ADD COLUMN kind TEXT NOT NULL DEFAULT 'bank';
+ALTER TABLE accounts ADD COLUMN credit_limit INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE accounts ADD COLUMN statement_day INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE accounts ADD COLUMN due_day INTEGER NOT NULL DEFAULT 20;
+ALTER TABLE accounts ADD COLUMN apr INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE accounts ADD COLUMN min_pay_pct INTEGER NOT NULL DEFAULT 5;
+ALTER TABLE accounts ADD COLUMN card_last4 TEXT NOT NULL DEFAULT '';
+UPDATE accounts SET kind='cash' WHERE id=2;
+UPDATE accounts SET kind='savings' WHERE id=3;
 `];
 
 const IDB_NAME = 'fazee-web-db';

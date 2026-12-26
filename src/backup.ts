@@ -5,7 +5,7 @@ import { Share } from '@capacitor/share';
 import { all, batch, run, setting } from './db';
 
 const tables: Record<string, string[]> = {
-  accounts: ['id', 'name', 'opening', 'hidden'],
+  accounts: ['id', 'name', 'opening', 'hidden', 'kind', 'credit_limit', 'statement_day', 'due_day', 'apr', 'min_pay_pct', 'card_last4'],
   categories: ['id', 'name', 'hidden', 'kind', 'parent'],
   transactions: ['id', 'type', 'amount', 'from_acc', 'to_acc', 'category_id', 'comment', 'date', 'deleted', 'message_id', 'person_id', 'settles'],
   people: ['id', 'name', 'due'],
@@ -64,7 +64,18 @@ export async function restore(file: File | undefined): Promise<boolean> {
       if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
       set.push({
         statement: `INSERT INTO ${t}(${cols}) VALUES(${cols.map(() => '?')})`,
-        values: cols.map((c) => row[c] ?? null),
+        values: cols.map((c) => {
+          if (row[c] !== undefined && row[c] !== null) return row[c];
+          if (t === 'accounts') {
+            if (c === 'kind') return row.id === 2 ? 'cash' : row.id === 3 ? 'savings' : 'bank';
+            if (c === 'statement_day') return 1;
+            if (c === 'due_day') return 20;
+            if (c === 'min_pay_pct') return 5;
+            if (c === 'card_last4') return '';
+            if (c === 'credit_limit' || c === 'apr') return 0;
+          }
+          return null;
+        }),
       });
     }
   }
