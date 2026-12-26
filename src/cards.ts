@@ -5,13 +5,25 @@ import { icons } from './icons';
 import { attachOverlayDismiss, uiConfirm, uiSay } from './ui';
 import { parsePaisa } from './utils';
 
-export type AccountKind = 'bank' | 'cash' | 'savings' | 'credit';
+export type AccountKind = 'bank' | 'cash' | 'savings' | 'investment' | 'credit';
 
 export const ACCOUNT_KIND_LABEL: Record<AccountKind, string> = {
   bank: 'Bank',
   cash: 'Cash',
-  savings: 'Savings',
+  savings: 'Savings / Emergency Fund',
+  investment: 'Investment Account',
   credit: 'Credit Card',
+};
+
+export const isInvestmentKind = (kind?: string | null) =>
+  kind === 'savings' || kind === 'investment';
+
+export const inferAccountKind = (name: string): AccountKind => {
+  if (/card|visa|master/i.test(name)) return 'credit';
+  if (/\bcash\b|\bnaqd\b/i.test(name)) return 'cash';
+  if (/invest|stock|psx|mutual|equity|crypto|gold|portfolio|sip|etf|bond|committee/i.test(name)) return 'investment';
+  if (/saving|emergency|fund|vault|reserve/i.test(name)) return 'savings';
+  return 'bank';
 };
 
 type Ctx = {

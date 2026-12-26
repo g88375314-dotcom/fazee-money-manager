@@ -944,6 +944,7 @@ summary:focus-visible {
 .balances {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
   gap: 10px;
   list-style: none;
   background: transparent;
@@ -1745,7 +1746,7 @@ details > .actions:last-child,
 
 main > button:not(.link),
 details > button,
-.card > button:not(.head),
+.card > button:not(.head):not(.stats-cat-row):not(.stats-sub-row):not(.sug-toggle),
 #list > button {
   margin-block: 6px;
   align-self: flex-start;
@@ -1763,7 +1764,7 @@ details > button,
   margin-block: 2px 6px;
 }
 
-.row {
+.row:not(.card) {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1773,18 +1774,50 @@ details > button,
   border-top: 1px solid var(--edge);
 }
 
-.row:first-of-type {
+.row:not(.card):first-of-type {
   border-top: 0;
   padding-top: 6px;
 }
 
 .row > span {
   flex: 1;
-  min-width: 120px;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.card.row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 12px;
+  padding: 14px 16px;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: var(--radius-lg);
+}
+
+.card.row > .icon-btn,
+.card.row > .actions {
+  flex-shrink: 0;
+  margin-block: 0;
+}
+
+.card.row > span > svg {
+  width: 16px;
+  height: 16px;
+  vertical-align: -3px;
+  margin-right: 4px;
 }
 
 .row-sub {
   padding-left: 16px;
+}
+
+.card.row.row-sub {
+  margin-left: 16px;
+  padding-left: 14px;
+  border-left-width: 2.5px;
 }
 
 .card .card.row {
@@ -1797,6 +1830,17 @@ details > button,
   -webkit-backdrop-filter: none;
   padding: 12px 0;
   flex-direction: row;
+}
+
+.card .card.row:first-of-type {
+  border-top: 0;
+  padding-top: 4px;
+}
+
+.card .card.row.row-sub {
+  margin-left: 0;
+  padding-left: 18px;
+  border-left: 0;
 }
 
 /* Composer */
@@ -2359,6 +2403,7 @@ html.liquid-glass main .bars button:hover {
 .overlay.top {
   justify-content: flex-start;
   padding-top: calc(24px + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(36px + env(safe-area-inset-bottom, 0px));
 }
 
 .overlay > * {
@@ -2382,18 +2427,185 @@ html.liquid-glass main .bars button:hover {
 dialog {
   margin: auto;
   width: min(90vw, 380px);
-  border: 1px solid var(--edge);
-  border-radius: 22px;
+  border: 1px solid var(--edge-strong, var(--edge));
+  border-radius: 24px;
   padding: 22px;
-  background: var(--surface-bg);
+  background: rgba(var(--card-rgb, 255, 255, 255), 0.90);
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
   color: var(--ink);
-  box-shadow: var(--shadow-lg);
+  box-shadow:
+    0 24px 60px -16px rgba(10, 15, 28, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55);
   animation: rise 0.2s var(--ease);
 }
 
+html.dark dialog {
+  background: rgba(24, 28, 34, 0.88);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 24px 64px -12px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
 dialog::backdrop {
-  background: rgba(11, 12, 16, 0.52);
-  backdrop-filter: blur(6px);
+  background: rgba(11, 14, 18, 0.54);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+/* Global frosted-glass picker sheet replacing native OS <select> popups */
+.sel-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+  background: rgba(9, 13, 18, 0.46);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: fade-in 0.16s var(--ease);
+}
+
+@media (min-width: 600px) {
+  .sel-backdrop {
+    align-items: center;
+  }
+}
+
+.sel-sheet {
+  width: 100%;
+  max-width: 420px;
+  max-height: min(74vh, 520px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 26px;
+  border: 1px solid rgba(255, 255, 255, 0.56);
+  background: rgba(var(--card-rgb, 255, 255, 255), 0.88);
+  backdrop-filter: blur(30px) saturate(190%);
+  -webkit-backdrop-filter: blur(30px) saturate(190%);
+  box-shadow:
+    0 24px 64px -14px rgba(10, 15, 28, 0.36),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.72);
+  overflow: hidden;
+  animation: rise 0.2s var(--ease);
+}
+
+html.dark .sel-sheet {
+  background: rgba(20, 26, 32, 0.88);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 24px 68px -12px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.20);
+}
+
+.sel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--edge);
+}
+
+.sel-head b {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+
+.sel-close {
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--edge);
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 0.9rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.sel-close:hover {
+  color: var(--ink);
+  border-color: var(--hover-edge);
+}
+
+.sel-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sel-opt {
+  width: 100%;
+  min-height: 48px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.95rem;
+  font-weight: 500;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  transition: background 0.14s var(--ease), border-color 0.14s var(--ease), transform 0.12s var(--ease);
+}
+
+.sel-opt:hover {
+  background: var(--surface-soft);
+}
+
+.sel-opt:active {
+  transform: scale(0.985);
+}
+
+.sel-opt.active {
+  background: rgba(var(--main-rgb, 36, 95, 99), 0.14);
+  border-color: rgba(var(--main-rgb, 36, 95, 99), 0.34);
+  color: var(--main-strong, var(--ink));
+  font-weight: 700;
+}
+
+html.dark .sel-opt.active {
+  background: rgba(var(--main-rgb, 63, 155, 159), 0.24);
+  border-color: rgba(var(--main-rgb, 63, 155, 159), 0.48);
+  color: #ffffff;
+}
+
+.sel-opt:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sel-check {
+  flex-shrink: 0;
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--main);
+}
+
+html.dark .sel-check {
+  color: var(--main-soft, #7ee8e2);
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 dialog input {
@@ -2714,11 +2926,12 @@ main button.sug-cat-pill {
 
 .acc-tx-row {
   cursor: pointer;
-  flex-direction: row !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  gap: 10px;
-  transition: transform 0.14s var(--ease), border-color 0.14s var(--ease);
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  transition: transform 0.14s var(--ease), border-color 0.14s var(--ease), box-shadow 0.14s var(--ease);
 }
 
 .acc-tx-row:hover {
@@ -2737,6 +2950,22 @@ main button.sug-cat-pill {
 .acc-tx-row > span {
   flex: 1;
   min-width: 0;
+  line-height: 1.38;
+  overflow-wrap: break-word;
+}
+
+.acc-tx-row .acc-tx-main {
+  display: block;
+  font-size: 0.94rem;
+  color: var(--ink);
+}
+
+.acc-tx-row .acc-tx-meta {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  line-height: 1.35;
 }
 
 /* =====================================================================

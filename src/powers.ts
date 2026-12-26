@@ -108,10 +108,13 @@ export async function detect(text: string, now: string): Promise<any> {
   }
 
   // 4. Accounts, Goals, Balance corrections, Shortcuts, Search, Affordability
-  if ((m = t.match(/^(?:add|create|new)\s+(?:(credit\s+card|card|bank|cash|savings?)\s+)?(?:account|wallet)\s+(.+)$/))
+  if ((m = t.match(/^(?:add|create|new)\s+(?:(credit\s+card|card|bank|cash|savings?|investment|emergency(?:\s+fund)?)\s+)?(?:account|wallet)\s+(.+)$/))
     || (m = t.match(/^(?:add|create|new)\s+(credit\s+card)\s+(.+)$/))) {
     const rawKind = (m[1] ?? 'bank').replace(/\s+/g, ' ');
-    const accKind = /card/.test(rawKind) ? 'credit' : /cash/.test(rawKind) ? 'cash' : /saving/.test(rawKind) ? 'savings' : 'bank';
+    const accKind = /card/.test(rawKind) ? 'credit'
+      : /cash/.test(rawKind) ? 'cash'
+        : /invest/.test(rawKind) ? 'investment'
+          : /saving|emergency/.test(rawKind) ? 'savings' : 'bank';
     const accName = formatAccountName(m[2].replace(/\b(account|wallet|card)\b/gi, '').trim());
     if (accName && !/\d/.test(accName)) return { kind: 'acc_add', name: accName, accKind };
   }
@@ -137,7 +140,7 @@ export async function card(m: any, f: Fmt, balances: any[], now: string) {
   const done = m.status === 'applied';
   const canUndo = ['change', 'change_cat', 'delete', 'cat_sub', 'cat_add', 'cat_rename', 'cat_del', 'budget', 'budget_adjust', 'budget_del', 'acc_rename'].includes(d.kind);
   const tone = done ? 'pos' : ['delete', 'cat_del', 'budget_del'].includes(d.kind) ? 'neg' : 'info';
-  const wrap = (body: string, button = '') => `<div class="card" data-tone="${tone}">${body}<div class="actions">${button && !done
+  const wrap = (body: string, button = '') => `<div class="card" data-tone="${tone}"><p>${body}</p><div class="actions">${button && !done
     ? `<button class="primary" data-run="${m.id}">${button}</button>` : ''}
     ${done && canUndo ? `<button class="icon-btn" data-revert="${m.id}" title="Undo" aria-label="Undo">${icons.undo}</button>` : ''}
     <button data-drop="${m.id}">Dismiss</button></div></div>`;
@@ -252,30 +255,36 @@ export async function card(m: any, f: Fmt, balances: any[], now: string) {
     ? `Budget left: ${f.rs(b.limit - b.used)}, safe today: ${f.rs(b.safe)}.` : 'No overall budget set.'}`);
 }
 
-export async function apply(m: any, balances: any[], now: string) {
+export type ApplyResult = { message: string; undoMsg?: { id: number; ai: string } } | null;
+
+export async function apply(m: any, balances: any[], now: string): Promise<ApplyResult> {
   const d = safeJsonParse<any>(m.ai, null);
-  if (!d || typeof d !== 'object') return;
+  if (!d || typeof d !== 'object') return null;
   const set: { statement: string; values: unknown[] }[] = [];
   const add = (statement: string, ...values: unknown[]) => set.push({ statement, values });
   let undoData: Record<string, unknown> | null = null;
+  let summary = 'Done.';
 
   if (d.kind === 'change') {
-    if (!d.old || !(Number(d.amount) > 0)) return uiSay('No valid entry to change.');
+    if (!d.old || !(Number(d.amount) > 0)) { await uiSay('No valid entry to change.'); return null; }
     add('UPDATE transactions SET amount=? WHERE id=?', d.amount, d.old.id);
+    summary = 'Entry amount updated.';
   }
   if (d.kind === 'change_cat') {
-    if (!d.old) return uiSay('No valid entry to change.');
+    if (!d.old) { await uiSay('No valid entry to change.'); return null; }
     add('INSERT OR IGNORE INTO categories(name, kind) VALUES(?, ?)', d.category, d.old.type === 'income' ? 'income' : 'expense');
     add('UPDATE transactions SET category_id=(SELECT id FROM categories WHERE lower(name)=lower(?) LIMIT 1) WHERE id=?', d.category, d.old.id);
+    summary = `Moved last entry to ${d.category}.`;
   }
   if (d.kind === 'delete') {
-    if (!d.old) return uiSay('No entry to delete.');
+    if (!d.old) { await uiSay('No entry to delete.'); return null; }
     add('UPDATE transactions SET deleted=1 WHERE id=?', d.old.id);
+    summary = 'Last entry deleted.';
   }
   if (d.kind === 'cat_sub') {
     const prevParent = (await all('SELECT id, name FROM categories WHERE lower(name)=lower(?)', [d.parent]))[0];
     const prevChild = (await all('SELECT id, parent, hidden FROM categories WHERE lower(name)=lower(?)', [d.name]))[0];
-    if (prevParent && prevChild && prevParent.id === prevChild.id) return uiSay('A category cannot be inside itself.');
+    if (prevParent && prevChild && prevParent.id === prevChild.id) { await uiSay('A category cannot be inside itself.'); return null; }
     if (!prevParent) add('INSERT OR IGNORE INTO categories(name, kind) VALUES(?, ?)', d.parent, 'expense');
     if (prevChild) {
       undoData = { prevChild };
@@ -285,6 +294,7 @@ export async function apply(m: any, balances: any[], now: string) {
       add('INSERT INTO categories(name, kind, parent, hidden) VALUES(?, ?, (SELECT id FROM categories WHERE lower(name)=lower(?) LIMIT 1), 0)',
         d.name, 'expense', d.parent);
     }
+    summary = `${d.name} added inside ${d.parent}.`;
   }
   if (d.kind === 'cat_add') {
     const exists = (await all('SELECT id FROM categories WHERE lower(name)=lower(?)', [d.name]))[0];
@@ -295,94 +305,112 @@ export async function apply(m: any, balances: any[], now: string) {
       undoData = { createdName: d.name };
       add('INSERT INTO categories(name, kind, hidden) VALUES(?, ?, 0)', d.name, d.catKind ?? 'expense');
     }
+    summary = `Category ${d.name} added.`;
   }
   if (d.kind === 'cat_rename') {
     const existing = (await all('SELECT id, name FROM categories WHERE lower(name)=lower(?)', [d.from]))[0];
-    if (!existing) return uiSay('No category called ' + d.from);
+    if (!existing) { await uiSay('No category called ' + d.from); return null; }
     const conflict = (await all('SELECT id FROM categories WHERE lower(name)=lower(?) AND id!=?', [d.to, existing.id]))[0];
-    if (conflict) return uiSay(`A category named "${d.to}" already exists.`);
+    if (conflict) { await uiSay(`A category named "${d.to}" already exists.`); return null; }
     undoData = { prevId: existing.id, prevName: existing.name };
     add('UPDATE categories SET name=? WHERE id=?', d.to, existing.id);
+    summary = `Renamed ${existing.name} to ${d.to}.`;
   }
   if (d.kind === 'cat_del') {
     const existing = (await all('SELECT id, name, hidden, kind, parent FROM categories WHERE lower(name)=lower(?)', [d.name]))[0];
-    if (!existing) return uiSay('No category called ' + d.name);
+    if (!existing) { await uiSay('No category called ' + d.name); return null; }
     undoData = { prevCat: existing };
     if (d.mode === 'hide') {
       add('UPDATE categories SET hidden=1 WHERE id=?', existing.id);
+      summary = `Hidden category ${existing.name}.`;
     } else {
       add('UPDATE categories SET parent=NULL WHERE parent=?', existing.id);
       add('UPDATE transactions SET category_id=NULL WHERE category_id=?', existing.id);
       add('DELETE FROM budgets WHERE category_id=?', existing.id);
       add('DELETE FROM categories WHERE id=?', existing.id);
+      summary = `Deleted category ${existing.name}.`;
     }
   }
   if (d.kind === 'acc_add') {
     add('INSERT INTO accounts(name, opening, hidden, kind) SELECT ?, 0, 0, ? WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE lower(name)=lower(?))',
       d.name, d.accKind ?? 'bank', d.name);
+    summary = `Account ${d.name} added.`;
   }
   if (d.kind === 'acc_rename') {
     const existing = (await all('SELECT id, name FROM accounts WHERE lower(name)=lower(?)', [d.from]))[0];
-    if (!existing) return uiSay('No account called ' + d.from);
+    if (!existing) { await uiSay('No account called ' + d.from); return null; }
     undoData = { prevId: existing.id, prevName: existing.name };
     add('UPDATE accounts SET name=? WHERE id=?', d.to, existing.id);
+    summary = `Renamed account to ${d.to}.`;
   }
   if (d.kind === 'goal_add') {
-    if (!(Number(d.target) > 0)) return uiSay('Enter a valid target amount.');
+    if (!(Number(d.target) > 0)) { await uiSay('Enter a valid target amount.'); return null; }
     add('INSERT INTO goals(name, target, saved) VALUES(?, ?, 0)', d.name, d.target);
+    summary = `Goal ${d.name} added.`;
   }
   if (d.kind === 'balance') {
     const acc = balances.find((a) => a.id === d.acc);
-    if (!acc) return uiSay('That account is hidden or no longer exists.');
-    if (!(Number(d.amount) >= 0)) return uiSay('Enter a valid amount.');
+    if (!acc) { await uiSay('That account is hidden or no longer exists.'); return null; }
+    if (!(Number(d.amount) >= 0)) { await uiSay('Enter a valid amount.'); return null; }
     const diff = d.amount - acc.balance;
     if (diff) add("INSERT INTO transactions(type,amount,from_acc,to_acc,date) VALUES('correction',?,?,?,?)",
       Math.abs(diff), diff < 0 ? d.acc : null, diff > 0 ? d.acc : null, now);
+    summary = `${acc.name} balance updated.`;
   }
-  if (d.kind === 'teach') add('INSERT OR REPLACE INTO shortcuts VALUES(?,?)', d.word, d.text);
+  if (d.kind === 'teach') {
+    add('INSERT OR REPLACE INTO shortcuts VALUES(?,?)', d.word, d.text);
+    summary = `Learned "${d.word}".`;
+  }
   if (d.kind === 'budget') {
-    if (!(Number(d.amount) > 0)) return uiSay('Enter an amount above zero.');
-    let cat = d.name ? (await all('SELECT id, name FROM categories WHERE lower(name)=lower(?)', [d.name]))[0] : null;
+    if (!(Number(d.amount) > 0)) { await uiSay('Enter an amount above zero.'); return null; }
+    const cat = d.name ? (await all('SELECT id, name FROM categories WHERE lower(name)=lower(?)', [d.name]))[0] : null;
+    const label = d.name ? titleCase(cat?.name ?? d.name) : 'Total';
     if (d.name && !cat) {
-      const catName = titleCase(d.name);
-      add('INSERT OR IGNORE INTO categories(name, kind, hidden) VALUES(?, ?, 0)', catName, 'expense');
-      const clash = null;
-      undoData = { createdBudgetCat: catName, prevBudget: clash };
+      add('INSERT OR IGNORE INTO categories(name, kind, hidden) VALUES(?, ?, 0)', label, 'expense');
+      undoData = { createdBudgetCat: label, prevBudget: null };
       add('INSERT INTO budgets(category_id,amount,start,rollover) VALUES((SELECT id FROM categories WHERE lower(name)=lower(?) LIMIT 1),?,?,0)',
-        catName, d.amount, d.start);
+        label, d.amount, d.start);
+      summary = `${label} budget set.`;
     } else {
       const clash = (await all('SELECT * FROM budgets WHERE category_id IS ? AND (end IS NULL OR end>=?) ORDER BY id DESC LIMIT 1',
         [cat?.id ?? null, d.start]))[0];
       if (clash) {
         undoData = { prevBudget: clash };
         add('UPDATE budgets SET amount=? WHERE id=?', d.amount, clash.id);
+        summary = `${label} budget updated.`;
       } else {
         undoData = { insertedCatId: cat?.id ?? null, insertedStart: d.start, insertedAmount: d.amount };
         add('INSERT INTO budgets(category_id,amount,start,rollover) VALUES(?,?,?,0)', cat?.id ?? null, d.amount, d.start);
+        summary = `${label} budget set.`;
       }
     }
   }
   if (d.kind === 'budget_adjust') {
-    const cat = d.name ? (await all('SELECT id FROM categories WHERE lower(name)=lower(?)', [d.name]))[0] : null;
+    const cat = d.name ? (await all('SELECT id, name FROM categories WHERE lower(name)=lower(?)', [d.name]))[0] : null;
+    const label = d.name ? titleCase(cat?.name ?? d.name) : 'Total';
     const clash = (await all('SELECT * FROM budgets WHERE category_id IS ? AND (end IS NULL OR end>=?) ORDER BY id DESC LIMIT 1',
       [cat?.id ?? null, d.start]))[0];
-    if (!clash) return uiSay('No active budget found to adjust.');
+    if (!clash) { await uiSay('No active budget found to adjust.'); return null; }
     const next = Math.max(0, clash.amount + Number(d.delta));
     undoData = { prevBudget: clash };
     add('UPDATE budgets SET amount=? WHERE id=?', next, clash.id);
+    summary = `${label} budget updated.`;
   }
   if (d.kind === 'budget_del') {
-    const cat = d.name ? (await all('SELECT id FROM categories WHERE lower(name)=lower(?)', [d.name]))[0] : null;
-    if (d.name && !cat) return uiSay('No category called ' + d.name);
+    const cat = d.name ? (await all('SELECT id, name FROM categories WHERE lower(name)=lower(?)', [d.name]))[0] : null;
+    if (d.name && !cat) { await uiSay('No category called ' + d.name); return null; }
     const rows = await all('SELECT * FROM budgets WHERE category_id IS ?', [cat?.id ?? null]);
-    if (!rows.length) return uiSay('No budget found to delete.');
+    if (!rows.length) { await uiSay('No budget found to delete.'); return null; }
     undoData = { deletedBudgets: rows };
     add('DELETE FROM budgets WHERE category_id IS ?', cat?.id ?? null);
+    summary = `${d.name ? titleCase(cat?.name ?? d.name) : 'Total'} budget deleted.`;
   }
 
-  if (undoData) add('UPDATE messages SET ai=?, status=? WHERE id=?', JSON.stringify({ ...d, undo: undoData }), 'applied', m.id);
-  else add("UPDATE messages SET status='applied' WHERE id=?", m.id);
+  const nextAi = undoData ? JSON.stringify({ ...d, undo: undoData }) : m.ai;
+  add('UPDATE messages SET ai=?, status=? WHERE id=?', nextAi, 'dismissed', m.id);
   await batch(set);
+  const canUndo = Boolean(undoData || ((d.kind === 'change' || d.kind === 'delete') && d.old));
+  return { message: summary, ...(canUndo ? { undoMsg: { id: m.id, ai: nextAi } } : {}) };
 }
 
 export async function revert(m: any) {

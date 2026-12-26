@@ -4,6 +4,7 @@ import { icons } from './icons';
 import { sheet } from './udhaar';
 import { attachOverlayDismiss, uiConfirm, uiPrompt, uiSay } from './ui';
 import { SUGGESTED_CATEGORIES } from './parser';
+import { isInvestmentKind } from './cards';
 
 type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string; refresh: () => Promise<void> };
 const open = new Set<string>(['total']);
@@ -33,12 +34,26 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
   const total = (list: any[]) => list.reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0);
   const passed = Math.min(100, Math.max(0, ((Date.parse(today) - Date.parse(from)) / (Date.parse(to) - Date.parse(from) || 1)) * 100));
 
-  // History for smart spending-average suggestions (expenses, fees, refunds, transfers)
+  const accs = await all('SELECT id, name, kind FROM accounts');
+  const accById = new Map<number, any>(accs.map((a) => [a.id, a]));
+  const isInvestTransfer = (t: any) => {
+    if (t.type !== 'transfer') return false;
+    const toAcc = t.to_acc != null ? accById.get(t.to_acc) : null;
+    const fromAcc = t.from_acc != null ? accById.get(t.from_acc) : null;
+    return !!toAcc && isInvestmentKind(toAcc.kind) && !isInvestmentKind(fromAcc?.kind);
+  };
+  const rawPeriodTransfers = await all(`SELECT t.*, COALESCE(d.name,'Investment') category FROM transactions t LEFT JOIN accounts d ON d.id=t.to_acc
+    WHERE t.deleted=0 AND t.type='transfer' AND substr(t.date,1,10) BETWEEN ? AND ? ORDER BY t.date DESC`, [from, to]);
+  const investEntries = rawPeriodTransfers.filter(isInvestTransfer);
+  const investTotal = investEntries.reduce((s, t) => s + t.amount, 0);
+
+  // History for smart spending-average suggestions (expenses, fees, refunds, investment transfers)
   const histTx = await all(`SELECT type, amount, category_id, from_acc, to_acc, substr(date,1,7) mo
     FROM transactions WHERE deleted=0 AND type IN('expense','fee','refund','transfer')`);
   const spendTx = histTx.filter((t) => ['expense', 'fee', 'refund'].includes(t.type));
-  const transferTx = histTx.filter((t) => t.type === 'transfer');
-  const activeMonths = [...new Set(spendTx.map((t) => t.mo))].sort();
+  const investHistTx = histTx.filter(isInvestTransfer);
+  const transferTx = histTx.filter((t) => t.type === 'transfer' && !isInvestTransfer(t));
+  const activeMonths = [...new Set([...spendTx, ...investHistTx].map((t) => t.mo))].sort();
   const monthCount = Math.max(1, activeMonths.length);
 
   type Suggestion = {
@@ -98,7 +113,8 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
   }
   suggestions.sort((a, b) => b.avg - a.avg);
 
-  const totalHistSpend = total(spendTx);
+  const investHistTotal = investHistTx.reduce((s, t) => s + t.amount, 0);
+  const totalHistSpend = total(spendTx) + investHistTotal;
   const avgTotalSpend = totalHistSpend > 0 ? Math.round(totalHistSpend / monthCount) : 0;
   if (!hasAnyTotal && avgTotalSpend > 0) {
     suggestions.unshift({
@@ -108,10 +124,24 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
       avg: avgTotalSpend,
       suggested: roundBudget(avgTotalSpend),
       months: monthCount,
-      count: spendTx.length,
+      count: spendTx.length + investHistTx.length,
     });
   }
 
+  // Per-account suggestion for Emergency Fund & investment accounts with recorded transfers
+  const invByAcc = new Map<number, { name: string; total: number; months: Set<string>; count: number }>();
+  for (const t of investHistTx) {
+    const toAcc = accById.get(t.to_acc);
+    if (!toAcc) continue;
+    const prev = invByAcc.get(toAcc.id) ?? { name: toAcc.name, total: 0, months: new Set<string>(), count: 0 };
+    prev.total += t.amount;
+    prev.months.add(t.mo);
+    prev.count += 1;
+    invByAcc.set(toAcc.id, prev);
+  }
+  const avgInvest = investHistTotal > 0
+    ? Math.round(investHistTotal / Math.max(1, new Set(investHistTx.map((t) => t.mo)).size))
+    : 0;
   const avgTransfers = transferTx.length
     ? Math.round(transferTx.reduce((s, t) => s + t.amount, 0) / Math.max(1, new Set(transferTx.map((t) => t.mo)).size))
     : 0;
@@ -156,6 +186,31 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
     <button class="icon-btn sm" data-menu="1" title="More options" aria-label="More options" aria-expanded="false">${icons.dots}</button>
   </div>`;
 
+  const investHtml = investEntries.length ? (() => {
+    const byAcc = new Map<number, { name: string; total: number; rows: any[] }>();
+    for (const t of investEntries) {
+      const acc = accById.get(t.to_acc);
+      const id = acc?.id ?? 0;
+      const name = acc?.name ?? 'Investment';
+      const cur = byAcc.get(id) ?? { name, total: 0, rows: [] as any[] };
+      cur.total += t.amount;
+      cur.rows.push(t);
+      byAcc.set(id, cur);
+    }
+    const items = [...byAcc.values()].sort((a, b) => b.total - a.total);
+    const invOpen = open.has('invest-transfers');
+    const subRows = items.map((it) => `<div class="sub-cat-row">
+      <div class="row"><span><b>${c.esc(it.name)}</b> <small>Transferred ${c.rs(it.total)} · ${it.rows.length} ${it.rows.length === 1 ? 'entry' : 'entries'}</small></span></div>
+      ${list(it.rows)}
+    </div>`).join('');
+    return `<div class="budget level1" data-tone="vault">
+      <button class="head" data-open="invest-transfers" aria-expanded="${invOpen}">
+        <span><b>Savings & Investments ${invOpen ? '▴' : '▾'}</b><small>Included in budget</small></span>
+        <span class="figures"><span>Transferred ${c.rs(investTotal)}</span><span>Counts as expense</span></span>
+      </button>
+      ${invOpen ? subRows : ''}
+    </div>`;
+  })() : '';
   const body = groups.map((x) => {
     const unbudKids = x.kids.filter((k) => !x.funded.some((f) => f.id === k.id) && !k.hidden);
     const unbudKidsHtml = unbudKids.map((k) => {
@@ -179,7 +234,7 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
       }).join('') : '')
       + unbudKidsHtml
       + (x.funded.length || unbudKids.length ? (directRows.length ? list(directRows) : '') : list(x.rows)), 1);
-  }).join('');
+  }).join('') + investHtml;
   const limit = overall?.limit ?? assigned;
   const ended = budgets.filter((b) => b.ended);
 
@@ -291,7 +346,8 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
         ${isExp ? `<div class="sug-children">${g.children.map((ch) => renderSugItem(ch, true)).join('')}</div>` : ''}
       </div>`;
     }).join('')}
-    ${avgTransfers > 0 ? `<small class="sug-foot">Transfers recorded: avg ${c.rs(avgTransfers)}/mo (not counted as spending limits).</small>` : ''}
+    ${avgInvest > 0 ? `<small class="sug-foot">Includes avg ${c.rs(avgInvest)}/mo transferred to Emergency Fund / investments.</small>` : ''}
+    ${avgTransfers > 0 ? `<small class="sug-foot">Other transfers: avg ${c.rs(avgTransfers)}/mo (not counted as spending).</small>` : ''}
   </div>` : '';
 
   // Group unbudgeted categories by Main Category (expandable)
@@ -331,9 +387,10 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
     }).join('')}</details>` : '';
 
   const hasTotal = !!overall || upcomingTotals.length > 0;
+  const shownTotalUsed = overall ? overall.used : (total(groups.flatMap((x) => x.rows)) + investTotal);
   box.innerHTML = `<small>Current period · ${shortDate(from)} – ${shortDate(to)}</small>
-    ${line('total', 'Total budget', overall ? overall.used : total(groups.flatMap((x) => x.rows)), limit, body, 0)}
-    ${overall ? `<small>Assigned: ${c.rs(assigned)} · ${limit >= assigned ? 'Unassigned' : 'Over total by'}: ${c.rs(Math.abs(limit - assigned))}</small>` : ''}
+    ${line('total', 'Total budget', shownTotalUsed, limit, body, 0)}
+    ${overall ? `<small>Assigned: ${c.rs(assigned)} · ${limit >= assigned ? 'Unassigned' : 'Over total by'}: ${c.rs(Math.abs(limit - assigned))}${investTotal > 0 ? ` · Includes ${c.rs(investTotal)} saved/invested` : ''}</small>` : ''}
     ${upcomingCard}
     <div class="actions">
       <button class="primary" data-add="0">${icons.plus} Category</button>
@@ -517,17 +574,24 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
     await c.refresh();
   });
   on('entry', (v) => {
-    const t = entries.find((x) => x.id === Number(v));
-    const view = sheet(`<h2>Edit entry</h2><label>Amount<input name="amount" inputmode="decimal" value="${t.amount / 100}"></label>
-      <label>Category<select name="cat">${cats.map((x) => `<option value="${x.id}" ${x.id === t.category_id ? 'selected' : ''}>${c.esc(x.name)}</option>`).join('')}</select></label>
+    const t = [...entries, ...investEntries].find((x) => x.id === Number(v));
+    if (!t) return;
+    const isTxTransfer = t.type === 'transfer';
+    const view = sheet(`<h2>Edit ${isTxTransfer ? 'transfer' : 'entry'}</h2><label>Amount<input name="amount" inputmode="decimal" value="${t.amount / 100}"></label>
+      ${isTxTransfer ? '' : `<label>Category<select name="cat">${cats.map((x) => `<option value="${x.id}" ${x.id === t.category_id ? 'selected' : ''}>${c.esc(x.name)}</option>`).join('')}</select></label>`}
       <label>Note<input name="note" value="${c.esc(t.comment)}"></label><label>Date<input name="date" type="datetime-local" value="${t.date}"></label>
-      <div class="actions"><button class="drop danger">${icons.trash} Delete entry</button></div>`);
+      <div class="actions"><button class="drop danger">${icons.trash} Delete ${isTxTransfer ? 'transfer' : 'entry'}</button></div>`);
     const get = (n: string) => view.querySelector<HTMLInputElement>(`[name=${n}]`)!.value;
     const done = async (sql: string, values: unknown[]) => { await run(sql, values); view.remove(); await c.refresh(); };
     view.querySelector<HTMLButtonElement>('.ok')!.onclick = () => {
       if (!(paisa(get('amount')) > 0) || !get('date')) return void uiSay('Check the amount and date.');
-      done('UPDATE transactions SET amount=?, category_id=?, comment=?, date=? WHERE id=?',
-        [paisa(get('amount')), get('cat'), get('note'), get('date'), t.id]);
+      if (isTxTransfer) {
+        done('UPDATE transactions SET amount=?, comment=?, date=? WHERE id=?',
+          [paisa(get('amount')), get('note'), get('date'), t.id]);
+      } else {
+        done('UPDATE transactions SET amount=?, category_id=?, comment=?, date=? WHERE id=?',
+          [paisa(get('amount')), get('cat'), get('note'), get('date'), t.id]);
+      }
     };
     view.querySelector<HTMLButtonElement>('.drop')!.onclick = async () => {
       if (await uiConfirm('Delete this entry?')) await done('UPDATE transactions SET deleted=1 WHERE id=?', [t.id]);

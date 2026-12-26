@@ -80,16 +80,19 @@ export async function accountSheet(id: number, c: Fmt) {
         </div>`).join('')}
       </details>
     ` : `
-      <ul class="balances"><li data-tone="pos">In this month<b class="tone-amt">${c.rs(total(month.filter((r) => r.to_acc === id)))}</b></li>
-      <li data-tone="neg">Out this month<b class="tone-amt">${c.rs(total(month.filter((r) => r.from_acc === id)))}</b></li>
-      <li data-tone="warn">Biggest expense<b class="tone-amt">${c.rs(Math.max(0, ...spends.map((r) => r.amount)))}</b></li></ul>
+      <ul class="balances"><li data-tone="pos"><span>In this month</span><b class="tone-amt">${c.rs(total(month.filter((r) => r.to_acc === id)))}</b></li>
+      <li data-tone="neg"><span>Out this month</span><b class="tone-amt">${c.rs(total(month.filter((r) => r.from_acc === id)))}</b></li>
+      <li data-tone="warn"><span>Biggest expense</span><b class="tone-amt">${c.rs(Math.max(0, ...spends.map((r) => r.amount)))}</b></li></ul>
       <div class="actions"><button class="primary edit">${icons.pencil} Edit amount</button><button class="close">Close</button></div>
     `}
     ${rows.slice(0, 100).map((r) => {
       const flow = r.type === 'transfer' && r.source && r.target ? ` · ${c.esc(r.source)} → ${c.esc(r.target)}` : '';
+      const sub = [r.person ?? r.category ?? '', flow ? flow.slice(3) : ''].filter(Boolean).join(' · ');
       return `<div class="card row acc-tx-row" data-tone="${r.to_acc === id ? 'pos' : 'neg'}" ${c.edit ? `data-edit-tx="${r.id}" role="button" tabindex="0"` : ''}>
-        <span><b class="tone-amt">${r.to_acc === id ? '+' : '−'}${c.rs(r.amount)}</b> ${c.esc(r.type)}
-          ${c.esc(r.person ?? r.category ?? '')}${flow}<small>${r.date.replace('T', ' ')}${r.comment ? ' · ' + c.esc(r.comment) : ''}</small></span>
+        <span>
+          <span class="acc-tx-main"><b class="tone-amt">${r.to_acc === id ? '+' : '−'}${c.rs(r.amount)}</b> ${c.esc(r.type)}${sub ? ' · ' + c.esc(sub) : ''}</span>
+          <small class="acc-tx-meta">${r.date.replace('T', ' ')}${r.comment ? ' · ' + c.esc(r.comment) : ''}</small>
+        </span>
         ${c.edit ? `<button class="icon-btn sm" data-edit-tx-btn="${r.id}" title="Edit entry" aria-label="Edit entry">${icons.pencil}</button>` : ''}
       </div>`;
     }).join('') || '<p class="muted-note">No history yet.</p>'}`;
@@ -200,6 +203,8 @@ export function backButton(atHome: () => boolean, goHome: () => void, toast: (t:
     if (document.getElementById('lock')) return App.exitApp();
     const dialog = document.querySelector('dialog');
     if (dialog) return dialog.dispatchEvent(new Event('cancel'));
+    const popup = document.querySelector<HTMLElement>('.sel-backdrop, .ctx-backdrop');
+    if (popup) return popup.remove();
     const sheet = document.querySelector('.overlay');
     if (sheet) return sheet.remove();
     if (!atHome()) return goHome();

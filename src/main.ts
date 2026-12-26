@@ -3,7 +3,7 @@ import { all, batch, openDb, run, setting } from './db';
 import { backup, restore } from './backup';
 import { chat } from './chat';
 import { icons } from './icons';
-import { entryTone, uiConfirm, uiPrompt, uiSay, spentLabel } from './ui';
+import { entryTone, initCustomSelects, uiConfirm, uiPrompt, uiSay, spentLabel } from './ui';
 import { backButton, dictionary, notesScreen } from './extras';
 import { SUGGESTED_CATEGORIES, setAccounts } from './parser';
 import { ACCOUNT_KIND_LABEL, cardModal, type AccountKind } from './cards';
@@ -209,7 +209,7 @@ async function draw() {
     accStrip.innerHTML = '';
   }
   if (tab === 'chat') {
-    await chat(screen, { esc, rs, now, balances, add: () => form(), edit: editRow, refresh: render });
+    await chat(screen, { esc, rs, now, balances, add: () => form(), edit: editRow, refresh: render, toast });
     if (await backupDue()) screen.insertAdjacentHTML('afterbegin', '<small class="muted-note">No backup in the last 7 days. Go to More › Back up.</small>');
     screen.scrollTop = screen.scrollHeight;
     readPending(now().slice(0, 10)).then((changed) => { if (changed && tab === 'chat') render(); });
@@ -634,15 +634,36 @@ async function draw() {
     }));
     $('newacc').onclick = () => {
       const view = sheet(`<h2>Add account</h2>
-        <label>Account name<input name="name" placeholder="e.g. UBL, Meezan, Easypaisa"></label>
-        <label>Account type<select name="kind">${Object.entries(ACCOUNT_KIND_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+        <label>Account name<input name="name" placeholder="e.g. UBL, Meezan, PSX, Mutual Fund"></label>
+        <label>Is this an investment / savings account?<select name="invest">
+          <option value="no">No — regular account (Bank / Cash / Card)</option>
+          <option value="savings">Yes — Savings / Emergency Fund</option>
+          <option value="investment">Yes — Investment Account</option>
+        </select></label>
+        <label id="accKindWrap">Account type<select name="kind">${Object.entries(ACCOUNT_KIND_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+        <small id="investHint" class="muted-note" hidden>Transfers into this account will count as expense-like items in your budget.</small>
         <label>Opening balance<input name="amount" inputmode="decimal" value="0"></label>`);
+      const investSel = view.querySelector<HTMLSelectElement>('[name=invest]')!;
       const kindSel = view.querySelector<HTMLSelectElement>('[name=kind]')!;
+      const investHint = view.querySelector<HTMLElement>('#investHint')!;
+      const syncHint = () => {
+        const isInv = kindSel.value === 'savings' || kindSel.value === 'investment';
+        investHint.hidden = !isInv;
+      };
+      investSel.onchange = () => {
+        if (investSel.value === 'savings') kindSel.value = 'savings';
+        else if (investSel.value === 'investment') kindSel.value = 'investment';
+        else if (kindSel.value === 'savings' || kindSel.value === 'investment') kindSel.value = 'bank';
+        syncHint();
+      };
       kindSel.onchange = () => {
         if (kindSel.value === 'credit') {
           view.remove();
           cardModal(null, cardCtx);
+          return;
         }
+        investSel.value = kindSel.value === 'savings' ? 'savings' : kindSel.value === 'investment' ? 'investment' : 'no';
+        syncHint();
       };
       view.querySelector<HTMLButtonElement>('.ok')!.onclick = async () => {
         const name = view.querySelector<HTMLInputElement>('[name=name]')!.value.trim();
@@ -653,7 +674,7 @@ async function draw() {
         await run('INSERT INTO accounts(name,opening,hidden,kind) VALUES(?,?,0,?)', [name, opening, kind]);
         view.remove();
         await render();
-        toast(`${name} added`);
+        toast(kind === 'savings' || kind === 'investment' ? `${name} added (counts in budget)` : `${name} added`);
       };
     };
     screen.querySelectorAll<HTMLButtonElement>('[data-add-sugcat]').forEach((b) => (b.onclick = async () => {
@@ -845,6 +866,7 @@ async function form(old?: any) {
 }
 
 document.body.insertAdjacentHTML('beforeend', '<div id="toast" hidden role="status"></div>');
+initCustomSelects();
 for (const [id, label] of [['chat', 'Chat'], ['udhaar', 'Udhaar'], ['budget', 'Budget'], ['stats', 'Stats'], ['notes', 'Notes'], ['more', 'More']]) {
   const b = document.createElement('button');
   const icon: Record<string, string> = { chat: 'M4 5h16v11H9l-5 4z', udhaar: 'M7 8h13l-4-4M17 16H4l4 4', budget: 'M12 3a9 9 0 1 0 9 9h-9z',

@@ -4,7 +4,7 @@ import { icons } from './icons';
 import { uiSay, uiConfirm, uiPrompt } from './ui';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { all, batch, run, setting } from './db';
-import { renderCardsSection } from './cards';
+import { isInvestmentKind, renderCardsSection } from './cards';
 import { accountSheet } from './extras';
 
 type Ctx = {
@@ -36,8 +36,17 @@ export async function period(today: string) {
 export async function status(today: string) {
   const day = Number(await setting('salary_day') ?? 1);
   const budgets = await all(`SELECT b.*, c.name FROM budgets b LEFT JOIN categories c ON c.id=b.category_id ORDER BY b.category_id IS NOT NULL, b.start DESC`);
-  const spends = await all(`SELECT type, amount, category_id, substr(date,1,10) d FROM transactions
-    WHERE deleted=0 AND type IN('expense','fee','refund')`);
+  const accs = await all('SELECT id, name, kind FROM accounts');
+  const accById = new Map<number, any>(accs.map((a) => [a.id, a]));
+  const rawTx = await all(`SELECT type, amount, category_id, from_acc, to_acc, substr(date,1,10) d FROM transactions
+    WHERE deleted=0 AND type IN('expense','fee','refund','transfer')`);
+  const spends = rawTx.filter((t) => {
+    if (t.type !== 'transfer') return true;
+    const toAcc = t.to_acc != null ? accById.get(t.to_acc) : null;
+    const fromAcc = t.from_acc != null ? accById.get(t.from_acc) : null;
+    // Transfers INTO an investment/savings account from a regular account count as budget spending.
+    return !!toAcc && isInvestmentKind(toAcc.kind) && !isInvestmentKind(fromAcc?.kind);
+  });
   const kids = await all('SELECT id, parent FROM categories WHERE parent IS NOT NULL');
   const kidsByParent = new Map<number, number[]>();
   for (const k of kids) {
@@ -48,9 +57,19 @@ export async function status(today: string) {
   return budgets.map((b) => {
     const childIds = b.category_id ? kidsByParent.get(b.category_id) : undefined;
     const allowed = b.category_id ? new Set<number>([b.category_id, ...(childIds ?? [])]) : null;
+    const bNameLow = String(b.name ?? '').toLowerCase();
     const spent = (from: string, to: string) => spends.reduce((s, t) => {
       if (t.d < from || t.d > to) return s;
-      if (allowed && !allowed.has(t.category_id)) return s;
+      if (allowed) {
+        if (t.type === 'transfer') {
+          const toNameLow = String(accById.get(t.to_acc)?.name ?? '').toLowerCase();
+          const matchCat = t.category_id != null && allowed.has(t.category_id);
+          const matchAcc = !t.category_id && (toNameLow === bNameLow || bNameLow === 'savings & investment' || bNameLow === 'savings & investments');
+          if (!matchCat && !matchAcc) return s;
+        } else if (!allowed.has(t.category_id)) {
+          return s;
+        }
+      }
       return s + (t.type === 'refund' ? -t.amount : t.amount);
     }, 0);
     const ended = !!b.end && b.end < today;

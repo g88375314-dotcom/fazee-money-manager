@@ -4,7 +4,7 @@ import { icons } from './icons';
 import { CATS, detectNewAccount, parse, Item, Result } from './parser';
 import { translate } from './words';
 import { accountSheet } from './extras';
-import { ACCOUNT_KIND_LABEL, type AccountKind } from './cards';
+import { ACCOUNT_KIND_LABEL, inferAccountKind, type AccountKind } from './cards';
 import { apply, card, detect, revert } from './powers';
 import { aiError, isQuestion, localQuery, retry } from './ai';
 import { UDHAAR, parseUdhaar, people, unclear } from './udhaar';
@@ -18,6 +18,7 @@ type Ctx = {
   add: () => void;
   edit: (row: any) => void;
   refresh: () => Promise<void>;
+  toast?: (text: string, undo?: () => Promise<void>) => void;
 };
 
 const TYPES = ['expense', 'income', 'transfer', 'refund', 'fee'];
@@ -94,7 +95,7 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     return kind === 'both' || (kind === 'income') === (type === 'income');
   };
   const learned = Object.fromEntries((await all('SELECT * FROM learned')).map((r) => [r.word, r.category]));
-  const messages = (await all("SELECT * FROM messages WHERE status!='dismissed' ORDER BY id DESC LIMIT 20")).reverse();
+  const messages = (await all("SELECT * FROM messages WHERE status NOT IN('dismissed','applied') ORDER BY id DESC LIMIT 20")).reverse();
   const msgIds = messages.map((m) => m.id).join(',') || '0';
   const saved = await all(`SELECT * FROM transactions WHERE deleted=0 AND message_id IN (${msgIds})`);
   const persons = await people();
@@ -151,8 +152,8 @@ export async function chat(screen: HTMLElement, c: Ctx) {
       const q = localQuery(m.text, c.now().slice(0, 10)) ?? safeJsonParse<{ term: string; from: string; to: string } | null>(m.ai, null);
       const total = q && spends.filter((t) => t.d.slice(0, q.from.length) >= q.from && t.d.slice(0, q.to.length) <= q.to
         && t.words.includes(String(q.term ?? '').toLowerCase())).reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0);
-      return `<div class="card" data-tone="info">${q ? `${c.esc(q.term || 'All spending')} (${c.esc(q.from)}${q.to !== q.from ? ' to ' + c.esc(q.to) : ''}): <b class="tone-amt">${c.rs(total)}</b>`
-        : 'I need AI for this question. Try: how much on petrol this month?'}
+      return `<div class="card" data-tone="info"><p>${q ? `${c.esc(q.term || 'All spending')} (${c.esc(q.from)}${q.to !== q.from ? ' to ' + c.esc(q.to) : ''}): <b class="tone-amt">${c.rs(total)}</b>`
+        : 'I need AI for this question. Try: how much on petrol this month?'}</p>
         <div class="actions"><button data-drop="${m.id}">Dismiss</button></div></div>`;
     }
     if (m.status === 'done') {
@@ -205,9 +206,7 @@ export async function chat(screen: HTMLElement, c: Ctx) {
         && !new RegExp(`\\bfrom\\s+(?:my\\s+)?${newAccEsc}\\b`, 'i').test(m.text);
       const chosenAcc = newAccName && !isTransferIntoNew ? `__new__:${newAccName}` : i.acc;
       const chosenDest = isTransferIntoNew ? `__new__:${newAccName}` : i.to;
-      const inferredKind: AccountKind = /card|visa|master/i.test(newAccName) ? 'credit'
-        : /cash/i.test(newAccName) ? 'cash'
-          : /saving|fund/i.test(newAccName) ? 'savings' : 'bank';
+      const inferredKind: AccountKind = inferAccountKind(newAccName);
       return `<fieldset data-type="${i.type}" data-date="${i.date}" data-guess="${c.esc(i.category || 'Other')}" data-newacc="${c.esc(newAccName)}">
         <b>${c.rs(i.amount)}</b> <small>${i.date.replace('T', ' ')}</small>
         ${i.type ? '' : '<small>What was this?</small>'}
@@ -215,7 +214,7 @@ export async function chat(screen: HTMLElement, c: Ctx) {
           `<button data-type="${t}" aria-pressed="${t === i.type}">${UDHAAR[t] ?? t}</button>`).join('')}</div>
         <label>Amount<input class="amount" inputmode="decimal" value="${i.amount / 100}"></label>
         <label><span class="from">${spentLabel[i.type] ?? 'Account'}</span>${select('acc', accOpts, chosenAcc)}</label>
-        ${newAccName ? `<label class="newacckind-row">New account type (${c.esc(newAccName)})
+        ${newAccName ? `<label class="newacckind-row">Account type for ${c.esc(newAccName)} (is it an investment/savings account?)
           ${select('newacckind', Object.entries(ACCOUNT_KIND_LABEL) as [string, string][], inferredKind)}
         </label>` : ''}
         <label class="personrow" ${udhaar ? '' : 'hidden'}>Person ${like.length > 1 && !exact ? '(which one: ' + c.esc(like.map((x) => x.name).join(', ')) + '?)' : ''}
@@ -268,7 +267,7 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     ${messages.map((m) => `<div class="chat-item" data-chat-id="${m.id}" data-status="${m.status}"><p class="bubble mine">${c.esc(m.text)}</p>${reply(m)}</div>`).join('')
       || '<p class="bubble">Try: “Paid 500 cash for petrol” or “5000 in UBL account”. Hold any saved entry for edit options.</p>'}
     <button id="allok" hidden>Confirm all AI entries</button>
-    ${c.now().slice(11, 13) >= '18' && todays.length ? `<div class="card" data-tone="vault">Today: ${todays.length} entries, <b class="tone-amt">${c.rs(todays.reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0))}</b> spent.</div>` : ''}
+    ${c.now().slice(11, 13) >= '18' && todays.length ? `<div class="card" data-tone="vault"><p>Today: ${todays.length} entries, <b class="tone-amt">${c.rs(todays.reduce((s, t) => s + (t.type === 'refund' ? -t.amount : t.amount), 0))}</b> spent.</p></div>` : ''}
     <div id="chatSuggest" class="suggest-bar" hidden aria-label="Smart suggestions"></div>
     <div class="chips">${chips.map((x) => `<button data-chip="${c.esc(x)}">${c.esc(x)}</button>`).join('')}</div>
     <datalist id="past">${chips.map((x) => `<option value="${c.esc(x)}">`).join('')}</datalist>
@@ -564,8 +563,11 @@ export async function chat(screen: HTMLElement, c: Ctx) {
   on('[data-chip]', (b) => { $('text').value = b.dataset.chip!; return send(); });
   on('[data-run]', async (b) => {
     b.disabled = true;
-    await apply(messages.find((m) => m.id === Number(b.dataset.run)), accounts, c.now());
+    const res = await apply(messages.find((m) => m.id === Number(b.dataset.run)), accounts, c.now());
     await c.refresh();
+    if (res && c.toast) {
+      c.toast(res.message, res.undoMsg ? () => revert(res.undoMsg!) : undefined);
+    }
   });
   on('[data-revert]', async (b) => {
     await revert(messages.find((m) => m.id === Number(b.dataset.revert)));

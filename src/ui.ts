@@ -60,3 +60,125 @@ export const accTone = (name: string, balance: number): Tone =>
     : /emergency|saving|vault|reserve/i.test(name) ? 'vault'
     : /bank|card|jazz|easypaisa|sadapay|nayapay|raast/i.test(name) ? 'info'
     : 'pos';
+
+// Global frosted-glass picker sheet replacing the native OS <select> popup everywhere.
+function getSelectTitle(sel: HTMLSelectElement): string {
+  const aria = sel.getAttribute('aria-label')?.trim();
+  if (aria) return aria;
+  const label = sel.closest('label');
+  if (label) {
+    const clone = label.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('select, input, textarea, button, small').forEach((n) => n.remove());
+    const text = clone.textContent?.replace(/\s+/g, ' ').trim();
+    if (text) return text;
+  }
+  return 'Choose option';
+}
+
+function openSelectSheet(sel: HTMLSelectElement) {
+  if (document.querySelector('.sel-backdrop')) return;
+  const title = getSelectTitle(sel);
+  const backdrop = document.createElement('div');
+  backdrop.className = 'sel-backdrop';
+  const sheet = document.createElement('div');
+  sheet.className = 'sel-sheet';
+  sheet.setAttribute('role', 'listbox');
+  sheet.setAttribute('aria-label', title);
+
+  const head = document.createElement('div');
+  head.className = 'sel-head';
+  const heading = document.createElement('b');
+  heading.textContent = title;
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'sel-close';
+  closeBtn.setAttribute('aria-label', 'Close');
+  closeBtn.textContent = '✕';
+  head.append(heading, closeBtn);
+
+  const list = document.createElement('div');
+  list.className = 'sel-list';
+
+  let activeBtn: HTMLButtonElement | null = null;
+  for (const opt of Array.from(sel.options)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sel-opt';
+    btn.setAttribute('role', 'option');
+    const isSel = opt.selected;
+    btn.setAttribute('aria-selected', String(isSel));
+    btn.disabled = opt.disabled;
+    if (isSel) {
+      btn.classList.add('active');
+      activeBtn = btn;
+    }
+    const lbl = document.createElement('span');
+    lbl.textContent = opt.textContent ?? opt.value;
+    btn.append(lbl);
+    if (isSel) {
+      const check = document.createElement('span');
+      check.className = 'sel-check';
+      check.setAttribute('aria-hidden', 'true');
+      check.textContent = '✓';
+      btn.append(check);
+    }
+    btn.onclick = () => {
+      const changed = sel.value !== opt.value;
+      sel.value = opt.value;
+      close();
+      if (changed) {
+        sel.dispatchEvent(new Event('input', { bubbles: true }));
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    };
+    list.append(btn);
+  }
+
+  sheet.append(head, list);
+  backdrop.append(sheet);
+
+  const close = attachOverlayDismiss(backdrop, () => backdrop.remove());
+  closeBtn.onclick = close;
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+
+  const host = sel.closest('dialog') ?? document.body;
+  host.append(backdrop);
+  activeBtn?.scrollIntoView({ block: 'center' });
+}
+
+let selectsBound = false;
+export function initCustomSelects() {
+  if (selectsBound) return;
+  selectsBound = true;
+  const shouldIntercept = (t: EventTarget | null): HTMLSelectElement | null => {
+    if (!(t instanceof HTMLSelectElement)) return null;
+    if (t.disabled || t.multiple || t.size > 1) return null;
+    return t;
+  };
+  document.addEventListener('mousedown', (e) => {
+    const sel = shouldIntercept(e.target);
+    if (!sel) return;
+    e.preventDefault();
+    e.stopPropagation();
+    sel.blur();
+    openSelectSheet(sel);
+  }, true);
+  document.addEventListener('click', (e) => {
+    const sel = shouldIntercept(e.target);
+    if (!sel) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!document.querySelector('.sel-backdrop')) openSelectSheet(sel);
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    const sel = shouldIntercept(e.target);
+    if (!sel) return;
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      openSelectSheet(sel);
+    }
+  }, true);
+}
+
