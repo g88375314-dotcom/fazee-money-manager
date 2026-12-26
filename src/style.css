@@ -2738,3 +2738,446 @@ main button.sug-cat-pill {
   flex: 1;
   min-width: 0;
 }
+
+/* =====================================================================
+   Stats Screen (Period Bar + Income/Expenses Tabs + Pie + Ranked List)
+   ===================================================================== */
+.stats-shell {
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  background: rgba(var(--card-rgb, 255, 255, 255), 0.92);
+  box-shadow: var(--shadow-sm);
+}
+
+html.dark .stats-shell {
+  --pie-stroke: rgba(24, 26, 30, 0.9);
+  background: rgba(34, 36, 40, 0.92);
+}
+
+html.has-chat-bg .stats-shell {
+  backdrop-filter: blur(max(var(--glass-blur), 16px)) saturate(145%);
+  -webkit-backdrop-filter: blur(max(var(--glass-blur), 16px)) saturate(145%);
+}
+
+.stats-period-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px 8px;
+}
+
+.stats-period-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+main .stats-nav-btn,
+html.liquid-glass main .stats-nav-btn {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 1.4rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+main .stats-nav-btn:hover {
+  background: var(--surface-soft);
+}
+
+.stats-period-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  min-width: 96px;
+  text-align: center;
+}
+
+.stats-mode-select {
+  width: auto !important;
+  min-width: 106px;
+  min-height: 36px;
+  padding: 6px 12px !important;
+  border-radius: 10px !important;
+  border: 1px solid var(--edge-strong, var(--edge)) !important;
+  background: var(--surface-soft) !important;
+  color: var(--ink) !important;
+  font-size: 0.9rem !important;
+  font-weight: 600 !important;
+}
+
+.stats-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid var(--edge);
+}
+
+main .stats-tab,
+html.liquid-glass main .stats-tab {
+  min-height: 46px;
+  padding: 10px 8px;
+  border: 0;
+  border-bottom: 2.5px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  transition: color 0.16s var(--ease), border-color 0.16s var(--ease), background 0.16s var(--ease);
+}
+
+main .stats-tab b {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+main .stats-tab.active {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+main .stats-tab.expense.active {
+  border-bottom-color: #ff5a52;
+}
+
+main .stats-tab.income.active {
+  border-bottom-color: #34c759;
+}
+
+.stats-pie-wrap {
+  padding: 8px 6px 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 220px;
+}
+
+.stats-pie-svg {
+  width: 100%;
+  max-width: 460px;
+  height: auto;
+  overflow: visible;
+}
+
+.pie-slice {
+  cursor: pointer;
+  transition: opacity 0.18s var(--ease), transform 0.2s var(--ease);
+}
+
+.pie-slice:hover {
+  opacity: 0.9;
+}
+
+.pie-label {
+  cursor: pointer;
+}
+
+.pie-lbl-name {
+  fill: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.pie-lbl-pct {
+  fill: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-empty {
+  text-align: center;
+  padding: 32px 16px;
+}
+
+.stats-cat-list {
+  border-top: 1px solid var(--edge);
+}
+
+.stats-cat-group {
+  border-bottom: 1px solid var(--edge);
+}
+
+.stats-cat-group:last-child {
+  border-bottom: 0;
+}
+
+main .stats-cat-row,
+html.liquid-glass main .stats-cat-row {
+  width: 100%;
+  min-height: 50px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  color: var(--ink);
+  transition: background 0.14s var(--ease);
+}
+
+main .stats-cat-row:hover {
+  background: var(--surface-soft);
+}
+
+.stats-pct-badge {
+  flex-shrink: 0;
+  min-width: 44px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  color: #12151a;
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.stats-cat-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stats-cat-amt {
+  flex-shrink: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.stats-sub-count {
+  font-style: normal;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  border: 1px solid var(--edge);
+  color: var(--muted);
+}
+
+.stats-chev {
+  font-style: normal;
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-left: 2px;
+}
+
+.stats-sub-list {
+  background: rgba(var(--card-rgb, 255, 255, 255), 0.35);
+  border-top: 1px dashed var(--edge);
+  padding: 4px 12px 8px 24px;
+}
+
+html.dark .stats-sub-list {
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.stats-sub-wrap + .stats-sub-wrap {
+  border-top: 1px solid var(--edge);
+}
+
+main .stats-sub-row,
+html.liquid-glass main .stats-sub-row {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  color: var(--ink);
+}
+
+.stats-sub-badge {
+  flex-shrink: 0;
+  min-width: 38px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--surface-soft);
+  border: 1px solid var(--edge);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-sub-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stats-tx-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 4px 8px 8px;
+}
+
+.stats-tx-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.8rem;
+  padding: 4px 0;
+  border-top: 1px solid var(--edge);
+}
+
+.stats-tx-row:first-child {
+  border-top: 0;
+}
+
+.stats-tx-row > span:first-child {
+  min-width: 0;
+  flex: 1;
+}
+
+.stats-tx-row small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+/* Hierarchical expand/collapse in Budget & Budget Suggestions */
+.sub-cat-row {
+  border-top: 1px dashed var(--edge);
+  padding: 6px 0 4px 16px;
+}
+
+.sug-group {
+  border-top: 1px solid var(--edge);
+  padding-top: 8px;
+}
+
+.sug-parent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+main .sug-toggle,
+html.liquid-glass main .sug-toggle {
+  flex: 1;
+  min-width: 140px;
+  min-height: 44px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+}
+
+main .sug-toggle b {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.94rem;
+}
+
+main .sug-toggle small {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.sug-children {
+  margin: 6px 0 4px 12px;
+  padding-left: 12px;
+  border-left: 2px solid var(--main-soft, var(--edge));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sug-child-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px dashed var(--edge);
+  flex-wrap: wrap;
+}
+
+.sug-child-row:first-child {
+  border-top: 0;
+}
+
+.unbud-group {
+  border-top: 1px solid var(--edge);
+}
+
+.unbud-children {
+  margin-left: 14px;
+  padding-left: 10px;
+  border-left: 2px solid var(--edge);
+}
+
+@media (max-width: 400px) {
+  .stats-tab {
+    font-size: 0.82rem;
+    flex-direction: column;
+    gap: 1px;
+    padding: 8px 4px;
+  }
+  .stats-cat-row {
+    padding: 10px 10px;
+    gap: 8px;
+  }
+  .stats-cat-amt {
+    font-size: 0.86rem;
+  }
+}
+

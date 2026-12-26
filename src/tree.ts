@@ -7,6 +7,8 @@ import { SUGGESTED_CATEGORIES } from './parser';
 
 type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string; refresh: () => Promise<void> };
 const open = new Set<string>(['total']);
+const openSug = new Set<string>();
+const openUnbud = new Set<string>();
 const paisa = (s: string) => Math.round(Number(s.replace(/,/g, '') || NaN) * 100);
 const shortDate = (s: string) => new Date(s + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
@@ -154,11 +156,30 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
     <button class="icon-btn sm" data-menu="1" title="More options" aria-label="More options" aria-expanded="false">${icons.dots}</button>
   </div>`;
 
-  const body = groups.map((x) => line('c' + x.g.id, x.g.name, x.used, x.limit, tools(x.g.id, true)
-    + (x.funded.length ? x.funded.map((k) => {
-      const rows = entries.filter((t) => t.category_id === k.id);
-      return line('c' + k.id, k.name, own(k.id).used, own(k.id).limit, tools(k.id, false) + list(rows), 2);
-    }).join('') + list(x.rows.filter((t) => !x.funded.some((k) => k.id === t.category_id))) : list(x.rows)), 1)).join('');
+  const body = groups.map((x) => {
+    const unbudKids = x.kids.filter((k) => !x.funded.some((f) => f.id === k.id) && !k.hidden);
+    const unbudKidsHtml = unbudKids.map((k) => {
+      const kRows = entries.filter((t) => t.category_id === k.id);
+      const kSpent = total(kRows);
+      return `<div class="sub-cat-row">
+        <div class="row">
+          <span><b>${c.esc(k.name)}</b> <small>Spent ${c.rs(kSpent)} · No budget</small></span>
+          <div class="actions">
+            <button class="icon-btn sm" data-edit="${k.id}" title="Set budget" aria-label="Set budget">${icons.pencil}</button>
+          </div>
+        </div>
+        ${kRows.length ? list(kRows) : ''}
+      </div>`;
+    }).join('');
+    const directRows = x.rows.filter((t) => t.category_id === x.g.id);
+    return line('c' + x.g.id, x.g.name, x.used, x.limit, tools(x.g.id, true)
+      + (x.funded.length ? x.funded.map((k) => {
+        const rows = entries.filter((t) => t.category_id === k.id);
+        return line('c' + k.id, k.name, own(k.id).used, own(k.id).limit, tools(k.id, false) + list(rows), 2);
+      }).join('') : '')
+      + unbudKidsHtml
+      + (x.funded.length || unbudKids.length ? (directRows.length ? list(directRows) : '') : list(x.rows)), 1);
+  }).join('');
   const limit = overall?.limit ?? assigned;
   const ended = budgets.filter((b) => b.ended);
 
@@ -182,38 +203,131 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
     </div>`).join('')}
   </div>` : '';
 
-  const suggestionsCard = (suggestions.length || avgTransfers > 0) ? `<div class="card" data-tone="info">
+  // Group budget suggestions by Main Category (main category expands to sub-category suggestions)
+  const totalSug = suggestions.find((s) => s.catId === null);
+  type SugGroup = {
+    key: string;
+    mainId: number;
+    name: string;
+    avg: number;
+    suggested: number;
+    count: number;
+    mainSug?: Suggestion;
+    children: Suggestion[];
+  };
+  const sugGroupMap = new Map<number, SugGroup>();
+  for (const s of suggestions) {
+    if (s.catId === null) continue;
+    const cat = cats.find((k) => k.id === s.catId);
+    if (!cat) continue;
+    const parentCat = cat.parent ? cats.find((p) => p.id === cat.parent) : cat;
+    const mainId = parentCat?.id ?? cat.id;
+    const mainName = parentCat?.name ?? cat.name;
+    let grp = sugGroupMap.get(mainId);
+    if (!grp) {
+      grp = { key: `sg-${mainId}`, mainId, name: mainName, avg: 0, suggested: 0, count: 0, children: [] };
+      sugGroupMap.set(mainId, grp);
+    }
+    grp.avg += s.avg;
+    grp.count += s.count;
+    if (cat.parent) {
+      grp.children.push({ ...s, name: cat.name });
+    } else {
+      grp.mainSug = s;
+    }
+  }
+  const sugGroups = [...sugGroupMap.values()].map((g) => {
+    const childSum = g.children.reduce((s, ch) => s + ch.suggested, 0);
+    g.suggested = g.mainSug ? g.mainSug.suggested : roundBudget(g.avg);
+    if (g.children.length && !g.mainSug) g.suggested = childSum || roundBudget(g.avg);
+    // If parent has no direct suggestion row yet, synthesize an apply key for the combined parent budget
+    if (!g.mainSug) {
+      const synthetic: Suggestion = {
+        key: `grp-${g.mainId}`,
+        catId: g.mainId,
+        name: g.name,
+        avg: g.avg,
+        suggested: g.suggested,
+        months: monthCount,
+        count: g.count,
+        existing: own(g.mainId),
+      };
+      suggestions.push(synthetic);
+      g.mainSug = synthetic;
+    }
+    g.children.sort((a, b) => b.avg - a.avg);
+    return g;
+  }).sort((a, b) => b.avg - a.avg);
+
+  const renderSugItem = (s: Suggestion, isChild = false) => `<div class="${isChild ? 'sug-child-row' : 'sug-row'}">
+    <div class="sug-info">
+      <b>${c.esc(s.name)}</b>
+      <small>Avg ${c.rs(s.avg)}/mo · ${s.count} ${s.count === 1 ? 'entry' : 'entries'}${s.existing ? ` · Currently ${c.rs(s.existing.amount)}` : ''}</small>
+    </div>
+    <div class="actions">
+      <button class="${isChild ? '' : 'primary'}" data-apply-sug="${s.key}">${s.existing ? 'Update' : 'Apply'} ${c.rs(s.suggested)}</button>
+      <button class="icon-btn sm" data-edit-sug="${s.key}" title="Customize budget" aria-label="Customize budget">${icons.pencil}</button>
+    </div>
+  </div>`;
+
+  const suggestionsCard = (totalSug || sugGroups.length || avgTransfers > 0) ? `<div class="card" data-tone="info">
     <div class="row"><span><h2>Suggested budgets</h2><small>${activeMonths.length >= 2 ? `Based on your ${activeMonths.length}-month spending average` : 'Based on your recorded spending'}</small></span></div>
-    ${suggestions.slice(0, 6).map((s) => `<div class="sug-row">
-      <div class="sug-info">
-        <b>${c.esc(s.name)}</b>
-        <small>Avg ${c.rs(s.avg)}/mo · ${s.count} ${s.count === 1 ? 'entry' : 'entries'}${s.existing ? ` · Currently ${c.rs(s.existing.amount)}` : ''}</small>
-      </div>
-      <div class="actions">
-        <button class="primary" data-apply-sug="${s.key}">${s.existing ? 'Update' : 'Apply'} ${c.rs(s.suggested)}</button>
-        <button class="icon-btn sm" data-edit-sug="${s.key}" title="Customize budget" aria-label="Customize budget">${icons.pencil}</button>
-      </div>
-    </div>`).join('') || '<small>All active spending categories already match your budget.</small>'}
+    ${totalSug ? renderSugItem(totalSug) : ''}
+    ${sugGroups.slice(0, 8).map((g) => {
+      const hasKids = g.children.length > 0;
+      const isExp = openSug.has(g.key);
+      if (!hasKids) return renderSugItem(g.mainSug!);
+      return `<div class="sug-group">
+        <div class="sug-parent-row">
+          <button type="button" class="sug-toggle" data-open-sug="${g.key}" aria-expanded="${isExp}">
+            <b>${c.esc(g.name)} <em class="stats-sub-count">${g.children.length}</em> <em class="stats-chev">${isExp ? '▾' : '▸'}</em></b>
+            <small>Avg ${c.rs(g.avg)}/mo · ${g.count} ${g.count === 1 ? 'entry' : 'entries'}</small>
+          </button>
+          <div class="actions">
+            <button class="primary" data-apply-sug="${g.mainSug!.key}">${g.mainSug!.existing ? 'Update' : 'Apply'} ${c.rs(g.suggested)}</button>
+            <button class="icon-btn sm" data-edit-sug="${g.mainSug!.key}" title="Customize budget" aria-label="Customize budget">${icons.pencil}</button>
+          </div>
+        </div>
+        ${isExp ? `<div class="sug-children">${g.children.map((ch) => renderSugItem(ch, true)).join('')}</div>` : ''}
+      </div>`;
+    }).join('')}
     ${avgTransfers > 0 ? `<small class="sug-foot">Transfers recorded: avg ${c.rs(avgTransfers)}/mo (not counted as spending limits).</small>` : ''}
   </div>` : '';
 
+  // Group unbudgeted categories by Main Category (expandable)
   const unbudgeted = cats.filter((k) => !k.hidden && !own(k.id) && !upcoming.some((u) => u.category_id === k.id));
+  const unbudMains = cats.filter((k) => !k.hidden && !k.parent && (
+    unbudgeted.some((u) => u.id === k.id) || unbudgeted.some((u) => u.parent === k.id)
+  ));
   const missingSugCats = SUGGESTED_CATEGORIES.filter((s) => s.kind === 'expense' && !cats.some((k) => k.name.toLowerCase() === s.name.toLowerCase())).slice(0, 6);
-  const unbudgetedCard = (unbudgeted.length || missingSugCats.length) ? `<details class="card"><summary><span>Categories without budget (${unbudgeted.length})</span></summary>
+  const renderCatActions = (k: any, isMain: boolean) => `<div class="actions">
+    <button class="icon-btn sm" data-edit="${k.id}" title="Set budget" aria-label="Set budget">${icons.pencil}</button>
+    <div class="pop-menu" hidden>
+      <button class="icon-btn sm" data-name="${k.id}" title="Rename" aria-label="Rename">${icons.tag}</button>
+      ${isMain ? `<button class="icon-btn sm" data-add="${k.id}" title="Add sub-category" aria-label="Add sub-category">${icons.plus}</button>` : ''}
+      <button class="icon-btn sm danger" data-delcat="${k.id}" title="Delete category" aria-label="Delete category">${icons.trash}</button>
+    </div>
+    <button class="icon-btn sm" data-menu="1" title="More options" aria-label="More options" aria-expanded="false">${icons.dots}</button>
+  </div>`;
+  const unbudgetedCard = (unbudMains.length || missingSugCats.length) ? `<details class="card"><summary><span>Categories without budget (${unbudgeted.length})</span></summary>
     ${missingSugCats.length ? `<div class="sug-cat-block"><small>Quick-add suggested categories</small><div class="chips">${missingSugCats.map((s) =>
       `<button type="button" class="sug-cat-pill" data-add-sugcat="${c.esc(s.name)}" data-parent="${c.esc(s.parent ?? '')}">${icons.plus} ${c.esc(s.parent ? `${s.parent} › ${s.name}` : s.name)}</button>`).join('')}</div></div>` : ''}
-    ${unbudgeted.map((k) => {
-      const parentName = k.parent ? cats.find((p) => p.id === k.parent)?.name : '';
-      return `<div class="row"><span>${parentName ? `${c.esc(parentName)} › ` : ''}<b>${c.esc(k.name)}</b></span>
-        <div class="actions">
-          <button class="icon-btn sm" data-edit="${k.id}" title="Set budget" aria-label="Set budget">${icons.pencil}</button>
-          <div class="pop-menu" hidden>
-            <button class="icon-btn sm" data-name="${k.id}" title="Rename" aria-label="Rename">${icons.tag}</button>
-            ${!k.parent ? `<button class="icon-btn sm" data-add="${k.id}" title="Add sub-category" aria-label="Add sub-category">${icons.plus}</button>` : ''}
-            <button class="icon-btn sm danger" data-delcat="${k.id}" title="Delete category" aria-label="Delete category">${icons.trash}</button>
-          </div>
-          <button class="icon-btn sm" data-menu="1" title="More options" aria-label="More options" aria-expanded="false">${icons.dots}</button>
-        </div></div>`;
+    ${unbudMains.map((m) => {
+      const kids = unbudgeted.filter((k) => k.parent === m.id);
+      const uKey = `u-${m.id}`;
+      const isExp = openUnbud.has(uKey);
+      if (!kids.length) {
+        return `<div class="row"><span><b>${c.esc(m.name)}</b></span>${renderCatActions(m, true)}</div>`;
+      }
+      return `<div class="unbud-group">
+        <div class="row">
+          <button type="button" class="sug-toggle" data-open-unbud="${uKey}" aria-expanded="${isExp}">
+            <b>${c.esc(m.name)} <em class="stats-sub-count">${kids.length}</em> <em class="stats-chev">${isExp ? '▾' : '▸'}</em></b>
+          </button>
+          ${renderCatActions(m, true)}
+        </div>
+        ${isExp ? `<div class="unbud-children">${kids.map((k) => `<div class="row"><span>${c.esc(k.name)}</span>${renderCatActions(k, false)}</div>`).join('')}</div>` : ''}
+      </div>`;
     }).join('')}</details>` : '';
 
   const hasTotal = !!overall || upcomingTotals.length > 0;
@@ -313,6 +427,8 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
   });
 
   on('open', async (key) => { open.has(key) ? open.delete(key) : open.add(key); await budgetTree(box, c, budgets); });
+  on('open-sug', async (key) => { openSug.has(key) ? openSug.delete(key) : openSug.add(key); await budgetTree(box, c, budgets); });
+  on('open-unbud', async (key) => { openUnbud.has(key) ? openUnbud.delete(key) : openUnbud.add(key); await budgetTree(box, c, budgets); });
   on('add', (value) => {
     const parent = Number(value) || null;
     const view = document.createElement('div');
