@@ -2,6 +2,9 @@ const SKIP = new Set(('i have has had gave give given lent lend loan udhaar udha
   'received to from form ko se ne me my him her the a of amount money rs rupees cash bank salary account emergency fund funds in on ' +
   'diye diya diay liye liya wapas kiye kiya kar today yesterday kal').split(' '));
 
+const LOAN_WORDS = /\b(udha?a?r|qarz|loan|lent|lend|borrow\w*|returned|repaid|paid\s+back|wapas)\b/;
+const NON_LOAN_GIVE = /\b(dad|father|abbu|abba|papa|mom|mother|ammi|amma|mama|sister|baji|behen|aapi|brother|bhai|wife|begum|husband|parents|family|kid|kids|son|daughter|ghar|marriage|wedding|shaadi|shadi|nikah|walima|mehndi|salami|gift|present|birthday|eid|eidi|charity|sadaqah|sadqa|zakat|donation|khairat|tip|package|bill|rent|fee|fees|installment|qist|kist|emi|home\s+expense|daily\s+expense)\b/;
+
 export function readUdhaar(text: string, accountNames: string[] = []): { type: string; amount: number; person: string } | null {
   let t = text.toLowerCase();
   for (const n of [...accountNames].sort((a, b) => b.length - a.length)) {
@@ -9,6 +12,7 @@ export function readUdhaar(text: string, accountNames: string[] = []): { type: s
   }
   const nums = t.match(/\d[\d,]*(\.\d+)?k?\b/g) ?? [];
   if (nums.length !== 1) return null;
+  if (!LOAN_WORDS.test(t) && NON_LOAN_GIVE.test(t)) return null;
   const type = /\bborrow|\btook\b.*\bfrom\b|\bse\b.*(\budha?a?r\b|\bqarz\b|\bliy[ae]\b.*\bloan\b)/.test(t) ? 'borrow'
     : /\brepaid\b|\bpaid back\b(?!.*\bme\b)|\breturned\b.*\bto\b|\bko\b.*\bwapas\b/.test(t) ? 'repay'
     : /\breturned\b|\bpaid me back\b|\bne\b.*\bwapas\b|\breceived\b.*\bback\b/.test(t) ? 'receive'
