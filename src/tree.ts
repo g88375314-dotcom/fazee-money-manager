@@ -5,6 +5,7 @@ import { sheet } from './udhaar';
 import { attachOverlayDismiss, uiConfirm, uiPrompt, uiSay } from './ui';
 import { SUGGESTED_CATEGORIES } from './parser';
 import { isInvestmentKind } from './cards';
+import { revertInstallmentIfLinked } from './installments';
 
 type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string; refresh: () => Promise<void> };
 const open = new Set<string>(['total']);
@@ -620,7 +621,10 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
       }
     };
     view.querySelector<HTMLButtonElement>('.drop')!.onclick = async () => {
-      if (await uiConfirm('Delete this entry?')) await done('UPDATE transactions SET deleted=1 WHERE id=?', [t.id]);
+      if (await uiConfirm('Delete this entry?')) {
+        await revertInstallmentIfLinked(t.id);
+        await done('UPDATE transactions SET deleted=1 WHERE id=?', [t.id]);
+      }
     };
   });
 }

@@ -7,6 +7,7 @@ import { entryTone, initCustomSelects, uiConfirm, uiPrompt, uiSay, spentLabel } 
 import { backButton, dictionary, notesScreen } from './extras';
 import { SUGGESTED_CATEGORIES, setAccounts } from './parser';
 import { ACCOUNT_KIND_LABEL, cardModal, type AccountKind } from './cards';
+import { adjustInstallmentForTx } from './installments';
 import { editEntry, sheet } from './udhaar';
 import { debounce, esc, formatRs as rs, localNow as now, parsePaisa as paisa, rafThrottle, safeJsonParse } from './utils';
 import { backupDue, safetySettings, unlock, viewReceipt } from './safety';
@@ -254,8 +255,12 @@ async function draw() {
         const row = rows.find((r) => r.id === Number(b.dataset.edit ?? b.dataset.del));
         if (b.dataset.edit) return editRow(row);
         await run('UPDATE transactions SET deleted=1 WHERE id=?', [row.id]);
+        await adjustInstallmentForTx(row.id, -1);
         await render();
-        toast('Deleted ', () => run('UPDATE transactions SET deleted=0 WHERE id=?', [row.id]));
+        toast('Deleted ', async () => {
+          await run('UPDATE transactions SET deleted=0 WHERE id=?', [row.id]);
+          await adjustInstallmentForTx(row.id, 1);
+        });
       }));
     };
     const debouncedList = debounce(() => list(), 150);
@@ -830,6 +835,7 @@ async function form(old?: any) {
     $('delEntry').onclick = async () => {
       if (!await uiConfirm('Delete this entry?')) return;
       await run('UPDATE transactions SET deleted=1 WHERE id=?', [old.id]);
+      await adjustInstallmentForTx(old.id, -1);
       if (old.message_id) {
         const rest = await all('SELECT 1 FROM transactions WHERE message_id=? AND deleted=0 LIMIT 1', [old.message_id]);
         if (!rest.length) await run("UPDATE messages SET status='dismissed' WHERE id=?", [old.message_id]);

@@ -4,6 +4,7 @@ import { icons } from './icons';
 import { all, run } from './db';
 import { attachOverlayDismiss, uiConfirm, uiPrompt, uiSay } from './ui';
 import { cardDueLabel, cardMetrics, cardModal, payCardModal } from './cards';
+import { getCardInstallments, installmentModal, renderInstallmentsMarkup } from './installments';
 
 type Fmt = {
   esc: (s: unknown) => string;
@@ -41,6 +42,8 @@ export async function accountSheet(id: number, c: Fmt) {
   const spends = month.filter((r) => r.from_acc === id && ['expense', 'fee'].includes(r.type));
   const cm = isCard ? cardMetrics(a, rows, today) : null;
   const dueInfo = cm ? cardDueLabel(cm) : null;
+  const cardEmis = isCard ? await getCardInstallments(id) : [];
+  const activeCardEmis = cardEmis.filter((e) => e.status === 'active');
   const shortD = (s: string) => new Date(s + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   const utilCls = cm ? (cm.utilization >= 70 ? 'over' : cm.utilization >= 30 ? 'warn' : '') : '';
 
@@ -66,13 +69,14 @@ export async function accountSheet(id: number, c: Fmt) {
           <div><small>Credit limit</small><b>${cm.limit > 0 ? c.rs(cm.limit) : 'Not set'}</b></div>
           <div><small>Est. monthly int.</small><b>${cm.estInterest > 0 ? c.rs(cm.estInterest) : 'Rs 0'}</b></div>
         </div>
-        ${cm.limit > 0 ? `<span class="meter ${utilCls}"><i style="width:${Math.min(100, cm.utilization)}%"></i><em>${cm.utilization}% used</em></span>` : ''}
+        ${cm.limit > 0 ? `<span class="meter-wrap"><span class="meter ${utilCls}"><i style="width:${Math.min(100, cm.utilization)}%"></i></span><em class="meter-pct ${utilCls}">${cm.utilization}%</em></span>` : ''}
         <div class="actions">
-          ${cm.owed > 0 ? `<button class="primary pay-card">Pay bill</button>` : ''}
+          ${(cm.owed > 0 || activeCardEmis.length > 0) ? `<button class="primary pay-card">${cm.owed > 0 ? 'Pay bill / EMI' : 'Pay EMI'}</button>` : ''}
           <button class="edit">${icons.pencil} Edit card</button>
           <button class="close">Close</button>
         </div>
       </div>
+      ${renderInstallmentsMarkup(cardEmis, c, id)}
       <details class="card" data-tone="info"><summary>Statement cycles (last 6 months)</summary>
         ${cm.cycles.map((cy) => `<div class="row">
           <span><b>${shortD(cy.start)} – ${shortD(cy.end)}</b><small>Payments ${c.rs(cy.payments)}${cy.refunds ? ` · Refunds ${c.rs(cy.refunds)}` : ''}</small></span>
@@ -90,7 +94,7 @@ export async function accountSheet(id: number, c: Fmt) {
       const sub = [r.person ?? r.category ?? '', flow ? flow.slice(3) : ''].filter(Boolean).join(' · ');
       return `<div class="card row acc-tx-row" data-tone="${r.to_acc === id ? 'pos' : 'neg'}" ${c.edit ? `data-edit-tx="${r.id}" role="button" tabindex="0"` : ''}>
         <span>
-          <span class="acc-tx-main"><b class="tone-amt">${r.to_acc === id ? '+' : '−'}${c.rs(r.amount)}</b> ${c.esc(r.type)}${sub ? ' · ' + c.esc(sub) : ''}</span>
+          <span class="acc-tx-main"><b class="tone-amt">${r.to_acc === id ? '+' : '−'}${c.rs(r.amount)}</b> ${c.esc(r.type)}${r.installment_id ? ' <span class="emi-tx-tag">EMI</span>' : ''}${sub ? ' · ' + c.esc(sub) : ''}</span>
           <small class="acc-tx-meta">${r.date.replace('T', ' ')}${r.comment ? ' · ' + c.esc(r.comment) : ''}</small>
         </span>
         ${c.edit ? `<button class="icon-btn sm" data-edit-tx-btn="${r.id}" title="Edit entry" aria-label="Edit entry">${icons.pencil}</button>` : ''}
@@ -105,7 +109,26 @@ export async function accountSheet(id: number, c: Fmt) {
   };
   view.querySelector<HTMLButtonElement>('.pay-card')?.addEventListener('click', () => {
     closeView();
-    payCardModal(a, cm!, c, () => accountSheet(id, c));
+    payCardModal(a, cm!, c, () => accountSheet(id, c), cm!.owed > 0 ? 'bill' : 'installment');
+  });
+  view.querySelector<HTMLButtonElement>('[data-add-emi]')?.addEventListener('click', () => {
+    closeView();
+    installmentModal(a, null, c, () => accountSheet(id, c));
+  });
+  view.querySelectorAll<HTMLButtonElement>('[data-edit-emi]').forEach((b) => {
+    b.onclick = () => {
+      const emi = cardEmis.find((e) => e.id === Number(b.dataset.editEmi));
+      if (!emi) return;
+      closeView();
+      installmentModal(a, emi, c, () => accountSheet(id, c));
+    };
+  });
+  view.querySelectorAll<HTMLButtonElement>('[data-pay-emi]').forEach((b) => {
+    b.onclick = () => {
+      const emiId = Number(b.dataset.payEmi);
+      closeView();
+      payCardModal(a, cm!, c, () => accountSheet(id, c), 'installment', emiId);
+    };
   });
   if (c.edit) {
     const openEdit = (txId: number) => {

@@ -55,6 +55,22 @@ ALTER TABLE accounts ADD COLUMN min_pay_pct INTEGER NOT NULL DEFAULT 5;
 ALTER TABLE accounts ADD COLUMN card_last4 TEXT NOT NULL DEFAULT '';
 UPDATE accounts SET kind='cash' WHERE id=2;
 UPDATE accounts SET kind='savings' WHERE id=3;
+`, `
+CREATE TABLE card_installments(
+  id INTEGER PRIMARY KEY,
+  card_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  total_amount INTEGER NOT NULL,
+  monthly_amount INTEGER NOT NULL,
+  total_months INTEGER NOT NULL,
+  paid_months INTEGER NOT NULL DEFAULT 0,
+  category_id INTEGER,
+  due_day INTEGER NOT NULL DEFAULT 1,
+  start_date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  notes TEXT NOT NULL DEFAULT ''
+);
+ALTER TABLE transactions ADD COLUMN installment_id INTEGER;
 `];
 
 const IDB_NAME = 'fazee-web-db';

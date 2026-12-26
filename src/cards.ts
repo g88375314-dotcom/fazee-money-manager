@@ -4,6 +4,15 @@ import { all, batch, run } from './db';
 import { icons } from './icons';
 import { attachOverlayDismiss, uiConfirm, uiSay } from './ui';
 import { parsePaisa } from './utils';
+import {
+  ensureInstallmentsCategory,
+  getCardInstallments,
+  installmentModal,
+  installmentRemainingAmount,
+  installmentRemainingMonths,
+  recordInstallmentPayment,
+  type CardInstallment,
+} from './installments';
 
 export type AccountKind = 'bank' | 'cash' | 'savings' | 'investment' | 'credit';
 
@@ -265,43 +274,142 @@ export function cardModal(existing: any | null, c: Ctx, onSaved?: () => Promise<
   view.querySelector<HTMLInputElement>('[name=name]')?.focus();
 }
 
-export async function payCardModal(card: any, metrics: CardMetrics, c: Ctx, onPaid?: () => Promise<void> | void) {
+export async function payCardModal(
+  card: any,
+  metrics: CardMetrics,
+  c: Ctx,
+  onPaid?: () => Promise<void> | void,
+  initialMode: 'bill' | 'installment' = 'bill',
+  preselectEmiId?: number,
+) {
   const accs = (await c.balances()).filter((a) => a.id !== card.id && a.kind !== 'credit');
   if (!accs.length) return uiSay('Add a Bank or Cash account first to pay this card.');
-  const defaultAmt = metrics.statementDue > 0 ? metrics.statementDue : metrics.owed;
+
+  const allEmis = await getCardInstallments(card.id);
+  const activeEmis = allEmis.filter((e) => e.status === 'active');
+  const cats = await all("SELECT id, name FROM categories WHERE hidden=0 AND COALESCE(kind,'')!='income' ORDER BY name");
+  const defaultEmiCatId = await ensureInstallmentsCategory();
+  const billDefaultAmt = metrics.statementDue > 0 ? metrics.statementDue : metrics.owed;
+
+  let mode: 'bill' | 'installment' = initialMode;
+  let selectedEmi: CardInstallment | undefined =
+    activeEmis.find((e) => e.id === preselectEmiId) ?? activeEmis[0];
+
   const view = document.createElement('div');
   view.className = 'overlay';
-  view.innerHTML = `<h2>Pay ${c.esc(card.name)}</h2>
-    <small>Owed: <b>${c.rs(metrics.owed)}</b>${metrics.statementDue > 0 ? ` · Statement due: <b>${c.rs(metrics.statementDue)}</b>` : ''}</small>
-    <div class="chips">
-      ${metrics.statementDue > 0 ? `<button type="button" data-fill="${metrics.statementDue / 100}">Statement ${c.rs(metrics.statementDue)}</button>` : ''}
-      ${metrics.minPayment > 0 ? `<button type="button" data-fill="${metrics.minPayment / 100}">Min ${c.rs(metrics.minPayment)}</button>` : ''}
-      ${metrics.owed > 0 ? `<button type="button" data-fill="${metrics.owed / 100}">Full ${c.rs(metrics.owed)}</button>` : ''}
-    </div>
-    <label>Pay from<select name="from">${accs.map((a) => `<option value="${a.id}">${c.esc(a.name)} (${c.rs(a.balance)})</option>`).join('')}</select></label>
-    <label>Amount<input name="amount" inputmode="decimal" value="${defaultAmt ? defaultAmt / 100 : ''}"></label>
-    <label>Date<input name="date" type="datetime-local" value="${c.now()}"></label>
-    <label>Note (optional)<input name="note" value="Card bill payment"></label>
-    <div class="actions"><button class="primary ok">Record payment</button><button class="no">Cancel</button></div>`;
   const closeView = attachOverlayDismiss(view, () => view.remove());
-  const amtInput = view.querySelector<HTMLInputElement>('[name=amount]')!;
-  view.querySelectorAll<HTMLButtonElement>('[data-fill]').forEach((b) => (b.onclick = () => { amtInput.value = b.dataset.fill!; }));
-  view.querySelector<HTMLButtonElement>('.no')!.onclick = closeView;
-  view.querySelector<HTMLButtonElement>('.ok')!.onclick = async () => {
-    const amount = parsePaisa(amtInput.value);
-    const fromId = Number(view.querySelector<HTMLSelectElement>('[name=from]')!.value);
-    const dateVal = view.querySelector<HTMLInputElement>('[name=date]')!.value;
-    const note = view.querySelector<HTMLInputElement>('[name=note]')!.value.trim();
-    if (!Number.isFinite(amount) || !(amount > 0) || !dateVal) return uiSay('Enter a valid amount and date.');
-    await run(
-      "INSERT INTO transactions(type,amount,from_acc,to_acc,comment,date) VALUES('transfer',?,?,?,?,?)",
-      [amount, fromId, card.id, note || 'Card bill payment', dateVal],
-    );
-    closeView();
-    await c.refresh();
-    if (onPaid) await onPaid();
+
+  const draw = () => {
+    const isBill = mode === 'bill';
+    view.innerHTML = `<h2>Pay ${c.esc(card.name)}</h2>
+      <div class="pay-mode-tabs" role="tablist" aria-label="Payment type">
+        <button type="button" role="tab" aria-selected="${isBill}" class="${isBill ? 'active' : ''}" data-mode="bill">Normal bill</button>
+        <button type="button" role="tab" aria-selected="${!isBill}" class="${!isBill ? 'active' : ''}" data-mode="installment">Installment (EMI)${activeEmis.length ? ` · ${activeEmis.length}` : ''}</button>
+      </div>
+      ${isBill ? `
+        <small class="emi-hint">Shopping on your card is already counted as an expense, so paying the normal bill only transfers money from your chosen account to reduce what you owe.</small>
+        <small>Owed: <b class="nowrap">${c.rs(metrics.owed)}</b>${metrics.statementDue > 0 ? ` · Statement due: <b class="nowrap">${c.rs(metrics.statementDue)}</b>` : ''}</small>
+        ${(metrics.statementDue > 0 || metrics.minPayment > 0 || metrics.owed > 0) ? `<div class="chips">
+          ${metrics.statementDue > 0 ? `<button type="button" data-fill="${metrics.statementDue / 100}">Statement ${c.rs(metrics.statementDue)}</button>` : ''}
+          ${metrics.minPayment > 0 ? `<button type="button" data-fill="${metrics.minPayment / 100}">Min ${c.rs(metrics.minPayment)}</button>` : ''}
+          ${metrics.owed > 0 ? `<button type="button" data-fill="${metrics.owed / 100}">Full ${c.rs(metrics.owed)}</button>` : ''}
+        </div>` : ''}
+        <label>Pay from<select name="from">${accs.map((a) => `<option value="${a.id}">${c.esc(a.name)} (${c.rs(a.balance)})</option>`).join('')}</select></label>
+        <label>Amount<input name="amount" inputmode="decimal" value="${billDefaultAmt ? billDefaultAmt / 100 : ''}"></label>
+        <label>Date<input name="date" type="datetime-local" value="${c.now()}"></label>
+        <label>Note (optional)<input name="note" value="Card bill payment"></label>
+        <div class="actions"><button type="button" class="primary ok">Transfer bill payment</button><button type="button" class="no">Cancel</button></div>
+      ` : activeEmis.length && selectedEmi ? (() => {
+        const nextNum = Math.min(selectedEmi.total_months, selectedEmi.paid_months + 1);
+        const remAfter = Math.max(0, selectedEmi.total_months - nextNum);
+        const catId = selectedEmi.category_id ?? defaultEmiCatId;
+        return `
+          <small class="emi-hint">Paying an installment is saved as an <b>expense</b> in your budget and subtracted from the account you pay from.</small>
+          <label>Select installment<select name="emi">${activeEmis.map((e) =>
+            `<option value="${e.id}" ${e.id === selectedEmi!.id ? 'selected' : ''}>${c.esc(e.name)} (${e.paid_months}/${e.total_months} paid · ${c.rs(e.monthly_amount)}/mo)</option>`).join('')}</select></label>
+          <div class="emi-preview">
+            <span class="emi-preview-row"><b>Payment ${nextNum} of ${selectedEmi.total_months}</b><span class="nowrap">${remAfter} left after this</span></span>
+            <span class="emi-preview-sub">Remaining before payment: <b class="nowrap">${c.rs(installmentRemainingAmount(selectedEmi))}</b> (${installmentRemainingMonths(selectedEmi)} mo)</span>
+          </div>
+          <label>Pay from<select name="from">${accs.map((a) => `<option value="${a.id}">${c.esc(a.name)} (${c.rs(a.balance)})</option>`).join('')}</select></label>
+          <div class="grid-2">
+            <label>Amount<input name="amount" inputmode="decimal" value="${selectedEmi.monthly_amount / 100}"></label>
+            <label>Category<select name="cat">${cats.map((k) => `<option value="${k.id}" ${Number(k.id) === Number(catId) ? 'selected' : ''}>${c.esc(k.name)}</option>`).join('')}</select></label>
+          </div>
+          <label>Date<input name="date" type="datetime-local" value="${c.now()}"></label>
+          <label>Note (optional)<input name="note" value="${c.esc(selectedEmi.name)} installment (${nextNum}/${selectedEmi.total_months})"></label>
+          <div class="actions">
+            <button type="button" class="primary ok">Pay installment</button>
+            <button type="button" data-add-emi-modal="1">${icons.plus} New EMI</button>
+            <button type="button" class="no">Cancel</button>
+          </div>
+        `;
+      })() : `
+        <div class="emi-empty">
+          <p>No active installments on <b>${c.esc(card.name)}</b> yet.</p>
+          <small>Add an existing or new EMI to track months already paid and log each installment payment as a budget expense.</small>
+          <div class="actions">
+            <button type="button" class="primary" data-add-emi-modal="1">${icons.plus} Add installment</button>
+            <button type="button" class="no">Cancel</button>
+          </div>
+        </div>
+      `}`;
+
+    view.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => {
+      b.onclick = () => {
+        mode = b.dataset.mode === 'installment' ? 'installment' : 'bill';
+        draw();
+      };
+    });
+    view.querySelector<HTMLButtonElement>('.no')?.addEventListener('click', closeView);
+    view.querySelector<HTMLButtonElement>('[data-add-emi-modal]')?.addEventListener('click', () => {
+      closeView();
+      installmentModal(card, null, c, async () => {
+        if (onPaid) await onPaid();
+        else await payCardModal(card, metrics, c, onPaid, 'installment');
+      });
+    });
+
+    if (isBill) {
+      const amtInput = view.querySelector<HTMLInputElement>('[name=amount]')!;
+      view.querySelectorAll<HTMLButtonElement>('[data-fill]').forEach((b) => (b.onclick = () => { amtInput.value = b.dataset.fill!; }));
+      view.querySelector<HTMLButtonElement>('.ok')!.onclick = async () => {
+        const amount = parsePaisa(amtInput.value);
+        const fromId = Number(view.querySelector<HTMLSelectElement>('[name=from]')!.value);
+        const dateVal = view.querySelector<HTMLInputElement>('[name=date]')!.value;
+        const note = view.querySelector<HTMLInputElement>('[name=note]')!.value.trim();
+        if (!Number.isFinite(amount) || !(amount > 0) || !dateVal) return uiSay('Enter a valid amount and date.');
+        await run(
+          "INSERT INTO transactions(type,amount,from_acc,to_acc,comment,date) VALUES('transfer',?,?,?,?,?)",
+          [amount, fromId, card.id, note || 'Card bill payment', dateVal],
+        );
+        closeView();
+        await c.refresh();
+        if (onPaid) await onPaid();
+      };
+    } else if (activeEmis.length && selectedEmi) {
+      const emiSel = view.querySelector<HTMLSelectElement>('[name=emi]')!;
+      emiSel.onchange = () => {
+        selectedEmi = activeEmis.find((e) => e.id === Number(emiSel.value)) ?? activeEmis[0];
+        draw();
+      };
+      view.querySelector<HTMLButtonElement>('.ok')!.onclick = async () => {
+        const amount = parsePaisa(view.querySelector<HTMLInputElement>('[name=amount]')!.value);
+        const fromId = Number(view.querySelector<HTMLSelectElement>('[name=from]')!.value);
+        const catId = Number(view.querySelector<HTMLSelectElement>('[name=cat]')!.value) || defaultEmiCatId || null;
+        const dateVal = view.querySelector<HTMLInputElement>('[name=date]')!.value;
+        const note = view.querySelector<HTMLInputElement>('[name=note]')!.value.trim();
+        if (!Number.isFinite(amount) || !(amount > 0) || !dateVal) return uiSay('Enter a valid amount and date.');
+        await recordInstallmentPayment({ emi: selectedEmi!, fromAccId: fromId, amount, categoryId: catId, dateVal, note });
+        closeView();
+        await c.refresh();
+        if (onPaid) await onPaid();
+      };
+    }
   };
+
   document.body.append(view);
+  draw();
 }
 
 export async function renderCardsSection(
@@ -313,7 +421,7 @@ export async function renderCardsSection(
   const cards = accounts.filter((a) => a.kind === 'credit');
   if (!cards.length) {
     container.innerHTML = `<div class="card" data-tone="vault">
-      <div class="row"><span><h2>Credit Cards</h2><small>Track limits, statement dates, due dates, minimum payments, and utilization.</small></span>
+      <div class="row"><span><h2>Credit Cards</h2><small>Track limits, statement dates, due dates, EMIs, and utilization.</small></span>
       <button class="primary" id="addCardBtn">${icons.plus} Add card</button></div>
     </div>`;
     container.querySelector<HTMLButtonElement>('#addCardBtn')!.onclick = () => cardModal(null, c);
@@ -321,15 +429,19 @@ export async function renderCardsSection(
   }
   const today = c.now().slice(0, 10);
   const ids = cards.map((k) => k.id).join(',');
-  const txRows = await all(
-    `SELECT type, amount, from_acc, to_acc, date FROM transactions
-     WHERE deleted=0 AND (from_acc IN (${ids}) OR to_acc IN (${ids}))`,
-  );
+  const [txRows, allEmis] = await Promise.all([
+    all(
+      `SELECT type, amount, from_acc, to_acc, date FROM transactions
+       WHERE deleted=0 AND (from_acc IN (${ids}) OR to_acc IN (${ids}))`,
+    ),
+    getCardInstallments(),
+  ]);
   const entries = cards.map((card) => {
     const mine = txRows.filter((r) => r.from_acc === card.id || r.to_acc === card.id);
+    const activeEmis = allEmis.filter((e) => e.card_id === card.id && e.status === 'active');
     const m = cardMetrics(card, mine, today);
     scheduleCardReminder(card, m.dueDate, m.owed).catch(() => {});
-    return { card, m };
+    return { card, m, activeEmis };
   });
   const totalOwed = entries.reduce((s, x) => s + x.m.owed, 0);
   const totalLimit = entries.reduce((s, x) => s + x.m.limit, 0);
@@ -341,9 +453,10 @@ export async function renderCardsSection(
       <span><h2>Credit Cards</h2><small>Owed <b class="tone-amt">${c.rs(totalOwed)}</b>${totalLimit > 0 ? ` · Available ${c.rs(totalAvail)} · ${overallUtil}% used` : ''}</small></span>
       <button id="addCardBtn">${icons.plus} Card</button>
     </div>
-    ${entries.map(({ card, m }) => {
+    ${entries.map(({ card, m, activeEmis }) => {
       const due = cardDueLabel(m);
       const utilCls = m.utilization >= 70 ? 'over' : m.utilization >= 30 ? 'warn' : '';
+      const emiMo = activeEmis.reduce((s, e) => s + e.monthly_amount, 0);
       return `<div class="cc-item" data-tone="${due.tone}">
         <div class="cc-head">
           <div class="cc-title">
@@ -357,9 +470,14 @@ export async function renderCardsSection(
           <div><small>Available</small><b>${c.rs(m.available)}</b></div>
           <div><small>Min due</small><b>${c.rs(m.minPayment)}</b></div>
         </div>
-        ${m.limit > 0 ? `<span class="meter ${utilCls}"><i style="width:${Math.min(100, m.utilization)}%"></i><em>${m.utilization}% of ${c.rs(m.limit)}</em></span>` : ''}
+        ${activeEmis.length ? `<div class="cc-emi-summary">
+          <span><b>${activeEmis.length} active ${activeEmis.length === 1 ? 'EMI' : 'EMIs'}</b> · <span class="nowrap">${c.rs(emiMo)}/mo</span></span>
+          <button type="button" class="link" data-payemi-card="${card.id}">Pay EMI →</button>
+        </div>` : ''}
+        ${m.limit > 0 ? `<span class="meter-wrap"><span class="meter ${utilCls}"><i style="width:${Math.min(100, m.utilization)}%"></i></span><em class="meter-pct ${utilCls}">${m.utilization}%</em></span><small class="cc-util-sub">${c.rs(m.owed)} of ${c.rs(m.limit)} limit used</small>` : ''}
         <div class="actions">
-          ${m.owed > 0 ? `<button class="primary" data-paycard="${card.id}">Pay bill</button>` : ''}
+          ${(m.owed > 0 || activeEmis.length > 0) ? `<button class="primary" data-paycard="${card.id}">${m.owed > 0 ? 'Pay bill' : 'Pay EMI'}</button>` : ''}
+          <button data-addemi-card="${card.id}">${icons.plus} EMI</button>
           <button data-opencard="${card.id}">Details</button>
           <button class="icon-btn sm" data-editcard="${card.id}" title="Edit card" aria-label="Edit ${c.esc(card.name)}">${icons.pencil}</button>
         </div>
@@ -370,7 +488,15 @@ export async function renderCardsSection(
   container.querySelector<HTMLButtonElement>('#addCardBtn')!.onclick = () => cardModal(null, c);
   container.querySelectorAll<HTMLButtonElement>('[data-paycard]').forEach((b) => (b.onclick = () => {
     const found = entries.find((x) => x.card.id === Number(b.dataset.paycard));
-    if (found) payCardModal(found.card, found.m, c);
+    if (found) payCardModal(found.card, found.m, c, undefined, found.m.owed > 0 ? 'bill' : 'installment');
+  }));
+  container.querySelectorAll<HTMLButtonElement>('[data-payemi-card]').forEach((b) => (b.onclick = () => {
+    const found = entries.find((x) => x.card.id === Number(b.dataset.payemiCard));
+    if (found) payCardModal(found.card, found.m, c, undefined, 'installment');
+  }));
+  container.querySelectorAll<HTMLButtonElement>('[data-addemi-card]').forEach((b) => (b.onclick = () => {
+    const found = entries.find((x) => x.card.id === Number(b.dataset.addemiCard));
+    if (found) installmentModal(found.card, null, c);
   }));
   container.querySelectorAll<HTMLButtonElement>('[data-opencard]').forEach((b) => (b.onclick = () => openAccount(Number(b.dataset.opencard))));
   container.querySelectorAll<HTMLButtonElement>('[data-editcard]').forEach((b) => (b.onclick = () => {
