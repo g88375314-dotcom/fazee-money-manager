@@ -1,4 +1,4 @@
-import { accTone, attachOverlayDismiss, entryTone, uiConfirm, uiSay, spentLabel } from './ui';
+import { accTone, attachOverlayDismiss, entryTone, setPopupOrigin, uiConfirm, uiSay, spentLabel } from './ui';
 import { all, batch, run } from './db';
 import { icons } from './icons';
 import { CATS, detectNewAccount, parse, Item, Result } from './parser';
@@ -455,7 +455,7 @@ export async function chat(screen: HTMLElement, c: Ctx) {
       <button type="button" role="menuitem" data-ctx="undo">${icons.undo} ${rows.length ? 'Undo to draft' : 'Restore as draft'}</button>
       <button type="button" role="menuitem" class="danger" data-ctx="del">${icons.trash} Delete</button>
     </div>`;
-    const closeMenu = attachOverlayDismiss(menu, () => menu.remove());
+    const closeMenu = attachOverlayDismiss(menu);
     menu.addEventListener('click', (e) => { if (e.target === menu) closeMenu(); });
     menu.querySelectorAll<HTMLButtonElement>('[data-ctx]').forEach((btn) => {
       btn.onclick = async () => {
@@ -490,8 +490,8 @@ export async function chat(screen: HTMLElement, c: Ctx) {
     const details = wrap.querySelector<HTMLElement>('.done-details');
     const chatItem = wrap.closest<HTMLElement>('.chat-item');
     const mineBubble = chatItem?.querySelector<HTMLElement>('.bubble.mine');
-    attachLongPress(bar, () => openEntryMenu(msgId));
-    if (mineBubble) attachLongPress(mineBubble, () => openEntryMenu(msgId));
+    attachLongPress(bar, () => { setPopupOrigin(bar); void openEntryMenu(msgId); });
+    if (mineBubble) attachLongPress(mineBubble, () => { setPopupOrigin(mineBubble); void openEntryMenu(msgId); });
     bar.addEventListener('click', () => {
       if (details) details.hidden = !details.hidden;
     });

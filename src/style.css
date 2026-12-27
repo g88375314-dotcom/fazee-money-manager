@@ -1067,6 +1067,22 @@ summary:focus-visible {
   flex-shrink: 0;
 }
 
+.pop-menu:not([hidden]) {
+  transform-origin: right center;
+  animation: pop-from-origin 0.24s cubic-bezier(0.22, 1.24, 0.36, 1);
+}
+
+@keyframes pop-from-origin {
+  from {
+    opacity: 0;
+    transform: translateX(10px) scale(0.45);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
 .done-details {
   width: min(100%, 300px);
   background: var(--surface-bg);
@@ -2000,6 +2016,8 @@ html.dark.liquid-glass nav {
 }
 
 nav button {
+  position: relative;
+  z-index: 1;
   flex: 1;
   min-width: 0;
   min-height: 50px;
@@ -2007,7 +2025,7 @@ nav button {
   border: 1px solid transparent;
   border-radius: 999px;
   background: transparent;
-  color: rgba(20, 22, 27, 0.86);
+  color: rgba(20, 22, 27, 0.82);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2017,22 +2035,84 @@ nav button {
   font-weight: 600;
   letter-spacing: 0.01em;
   text-shadow: 0 1px 2px rgba(255, 255, 255, 0.55);
-  transition: min-height 0.24s var(--ease), padding 0.24s var(--ease), background 0.2s var(--ease), color 0.16s var(--ease), box-shadow 0.2s var(--ease), border-color 0.2s var(--ease);
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+  transition: min-height 0.24s var(--ease), padding 0.24s var(--ease), color 0.18s var(--ease), transform 0.16s var(--ease);
 }
 
 html.dark nav button {
-  color: rgba(244, 246, 250, 0.86);
+  color: rgba(244, 246, 250, 0.82);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
 }
 
 nav button:hover {
-  background: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.18);
   color: var(--ink);
 }
 
 html.dark nav button:hover {
-  background: rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.07);
   color: #ffffff;
+}
+
+nav button:active {
+  transform: scale(0.95);
+}
+
+/* Sliding liquid-glass pill indicator */
+nav .nav-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: 999px;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(0, 0, 0) scale(0.92);
+  transform-origin: center center;
+  will-change: transform, width, height, opacity;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.78), rgba(var(--main-rgb, 36, 95, 99), 0.18));
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  box-shadow:
+    0 6px 18px -5px rgba(15, 23, 42, 0.20),
+    0 1px 4px rgba(15, 23, 42, 0.06),
+    inset 0 1.5px 0.5px rgba(255, 255, 255, 0.92),
+    inset 0 -1px 1px rgba(15, 23, 42, 0.05);
+}
+
+html.dark nav .nav-pill {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.26), rgba(var(--main-rgb, 63, 155, 159), 0.30));
+  border: 1px solid rgba(255, 255, 255, 0.30);
+  box-shadow:
+    0 6px 20px -5px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.34),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.22);
+}
+
+nav .nav-pill.ready {
+  transition:
+    transform 0.42s cubic-bezier(0.32, 1.24, 0.36, 1),
+    width 0.36s cubic-bezier(0.32, 1.18, 0.36, 1),
+    height 0.28s var(--ease),
+    opacity 0.2s var(--ease),
+    box-shadow 0.24s var(--ease);
+}
+
+nav .nav-pill.dragging {
+  transition: height 0.18s var(--ease), opacity 0.16s var(--ease);
+  box-shadow:
+    0 8px 24px -4px rgba(15, 23, 42, 0.26),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.95);
+}
+
+html.dark nav .nav-pill.dragging {
+  box-shadow:
+    0 10px 26px -4px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.42);
+}
+
+nav.pill-ready button[aria-current='page']:hover {
+  background: transparent;
 }
 
 nav svg {
@@ -2044,7 +2124,7 @@ nav svg {
   stroke-linecap: round;
   stroke-linejoin: round;
   filter: drop-shadow(0 1px 1.5px rgba(255, 255, 255, 0.45));
-  transition: transform 0.2s var(--ease), width 0.2s var(--ease), height 0.2s var(--ease), stroke-width 0.18s var(--ease);
+  transition: transform 0.24s cubic-bezier(0.32, 1.24, 0.36, 1), width 0.2s var(--ease), height 0.2s var(--ease), stroke-width 0.18s var(--ease);
 }
 
 html.dark nav svg {
@@ -2065,30 +2145,32 @@ nav .nav-label {
 
 nav button[aria-current='page'],
 html.liquid-glass nav button[aria-current='page'] {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.68), rgba(var(--main-rgb, 36, 95, 99), 0.16));
-  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: transparent;
+  border-color: transparent;
   color: var(--main-strong);
   font-weight: 700;
-  box-shadow:
-    0 4px 14px -4px rgba(15, 23, 42, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  box-shadow: none;
 }
 
 html.dark nav button[aria-current='page'],
 html.dark.liquid-glass nav button[aria-current='page'] {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.22), rgba(var(--main-rgb, 63, 155, 159), 0.28));
-  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: transparent;
+  border-color: transparent;
   color: #ffffff;
   font-weight: 700;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.48);
-  box-shadow:
-    0 4px 16px -4px rgba(0, 0, 0, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.30);
+  box-shadow: none;
 }
 
 nav button[aria-current='page'] svg {
   stroke-width: 2.3;
-  transform: translateY(-0.5px);
+  transform: translateY(-1px) scale(1.04);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  nav .nav-pill.ready {
+    transition: none;
+  }
 }
 
 nav.compact {
@@ -2568,7 +2650,7 @@ dialog {
   box-shadow:
     0 24px 60px -16px rgba(10, 15, 28, 0.36),
     inset 0 1px 0 rgba(255, 255, 255, 0.55);
-  animation: rise 0.2s var(--ease);
+  will-change: transform, opacity;
 }
 
 html.dark dialog {
@@ -2621,7 +2703,7 @@ dialog::backdrop {
     0 24px 64px -14px rgba(10, 15, 28, 0.36),
     inset 0 1.5px 0 rgba(255, 255, 255, 0.72);
   overflow: hidden;
-  animation: rise 0.2s var(--ease);
+  will-change: transform, opacity;
 }
 
 html.dark .sel-sheet {
@@ -2821,7 +2903,7 @@ main > #back {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  animation: rise 0.18s var(--ease);
+  will-change: transform, opacity;
 }
 
 .ctx-title {

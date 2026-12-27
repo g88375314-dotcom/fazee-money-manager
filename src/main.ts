@@ -190,6 +190,7 @@ async function draw() {
   $<HTMLElement>('title').innerHTML = `<span class="brand-lockup">${icons.logo}<span class="brand-text"><b>Fazee</b><span>${esc(titleSub)}</span></span></span>`;
   document.querySelectorAll<HTMLButtonElement>('nav button').forEach((b) =>
     b.setAttribute('aria-current', String(b.dataset.id === tab ? 'page' : false)));
+  syncNavPill();
   const cachedBudgets = await updateHeaderRing();
   const historyBtn = $<HTMLButtonElement>('historyBtn');
   const isSetupDone = Boolean(await setting('setup'));
@@ -873,6 +874,74 @@ async function form(old?: any) {
 
 document.body.insertAdjacentHTML('beforeend', '<div id="toast" hidden role="status"></div>');
 initCustomSelects();
+const tabsNav = $<HTMLElement>('tabs');
+const navPill = document.createElement('span');
+navPill.className = 'nav-pill';
+navPill.setAttribute('aria-hidden', 'true');
+tabsNav.prepend(navPill);
+
+let navPillInit = false;
+let navDragActive = false;
+let navDragMoved = false;
+let navDragStartX = 0;
+let navDragStartLeft = 0;
+let navDragWidth = 0;
+let navDragHeight = 0;
+let navDragHoverBtn: HTMLButtonElement | null = null;
+let navDragJustEnded = false;
+let navStretchTimer = 0;
+
+function positionNavPill(btn: HTMLButtonElement | null, instant = false) {
+  if (!btn) {
+    navPill.style.opacity = '0';
+    navPill.style.transform = `translate3d(${navDragStartLeft || 0}px, 5px, 0) scale(0.86)`;
+    return;
+  }
+  const prevReady = navPill.classList.contains('ready');
+  if (instant && prevReady) navPill.classList.remove('ready');
+
+  const x = btn.offsetLeft;
+  const y = btn.offsetTop;
+  const w = btn.offsetWidth;
+  const h = btn.offsetHeight;
+
+  const isJump = !instant && navPillInit && prevReady && navPill.style.opacity === '1'
+    && Math.abs(x - (Number(navPill.dataset.x) || x)) > w * 1.15;
+
+  navPill.style.width = `${w}px`;
+  navPill.style.height = `${h}px`;
+  navPill.style.opacity = '1';
+  navPill.style.transform = isJump
+    ? `translate3d(${x}px, ${y}px, 0) scaleX(1.1) scaleY(0.94)`
+    : `translate3d(${x}px, ${y}px, 0) scale(1)`;
+  navPill.dataset.x = String(x);
+  navDragStartLeft = x;
+
+  if (isJump) {
+    clearTimeout(navStretchTimer);
+    navStretchTimer = window.setTimeout(() => {
+      if (!navDragActive) navPill.style.transform = `translate3d(${btn.offsetLeft}px, ${btn.offsetTop}px, 0) scale(1)`;
+    }, 110);
+  }
+  if (instant && prevReady) {
+    void navPill.offsetWidth;
+    navPill.classList.add('ready');
+  }
+}
+
+function syncNavPill(instant = false) {
+  if (navDragActive) return;
+  const activeBtn = tabsNav.querySelector<HTMLButtonElement>(`button[data-id="${tab}"]`);
+  positionNavPill(activeBtn, instant || !navPillInit);
+  if (!navPillInit && activeBtn) {
+    requestAnimationFrame(() => {
+      navPillInit = true;
+      navPill.classList.add('ready');
+      tabsNav.classList.add('pill-ready');
+    });
+  }
+}
+
 for (const [id, label] of [['chat', 'Chat'], ['udhaar', 'Udhaar'], ['budget', 'Budget'], ['stats', 'Stats'], ['notes', 'Notes'], ['more', 'More']]) {
   const b = document.createElement('button');
   const icon: Record<string, string> = { chat: 'M4 5h16v11H9l-5 4z', udhaar: 'M7 8h13l-4-4M17 16H4l4 4', budget: 'M12 3a9 9 0 1 0 9 9h-9z',
@@ -880,31 +949,132 @@ for (const [id, label] of [['chat', 'Chat'], ['udhaar', 'Udhaar'], ['budget', 'B
     notes: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h3' };
   b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon[id]}"/></svg><span class="nav-label">${label}</span>`;
   b.dataset.id = id;
-  b.onclick = () => { tab = id; render(); };
-  $<HTMLElement>('tabs').append(b);
+  b.onclick = () => {
+    if (navDragJustEnded) {
+      navDragJustEnded = false;
+      return;
+    }
+    tab = id;
+    tabsNav.querySelectorAll<HTMLButtonElement>('button').forEach((btn) =>
+      btn.setAttribute('aria-current', String(btn.dataset.id === tab ? 'page' : false)));
+    syncNavPill();
+    render();
+  };
+  tabsNav.append(b);
 }
+
+// Live pill-glide drag/scrub support across the bottom dock
+const navButtons = () => [...tabsNav.querySelectorAll<HTMLButtonElement>('button')];
+const findTabAt = (clientX: number) => {
+  const btns = navButtons();
+  const rect = tabsNav.getBoundingClientRect();
+  const relX = clientX - rect.left;
+  let best: HTMLButtonElement = btns[0];
+  let bestDist = Infinity;
+  for (const btn of btns) {
+    const center = btn.offsetLeft + btn.offsetWidth / 2;
+    const d = Math.abs(relX - center);
+    if (d < bestDist) {
+      bestDist = d;
+      best = btn;
+    }
+  }
+  return best;
+};
+
+tabsNav.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  const active = tabsNav.querySelector<HTMLButtonElement>(`button[data-id="${tab}"]`) ?? findTabAt(e.clientX);
+  if (!active) return;
+  navDragActive = true;
+  navDragMoved = false;
+  navDragStartX = e.clientX;
+  navDragStartLeft = active.offsetLeft;
+  navDragWidth = active.offsetWidth;
+  navDragHeight = active.offsetHeight;
+  navDragHoverBtn = active;
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (!navDragActive) return;
+  const dx = e.clientX - navDragStartX;
+  if (!navDragMoved && Math.abs(dx) < 8) return;
+  if (!navDragMoved) {
+    navDragMoved = true;
+    clearTimeout(navStretchTimer);
+    navPill.classList.add('dragging');
+  }
+  const btns = navButtons();
+  const minX = btns[0].offsetLeft;
+  const last = btns[btns.length - 1];
+  const maxX = last.offsetLeft + last.offsetWidth - navDragWidth;
+  const clamped = Math.max(minX, Math.min(maxX, navDragStartLeft + dx));
+  const y = btns[0].offsetTop;
+  navPill.style.width = `${navDragWidth}px`;
+  navPill.style.height = `${navDragHeight}px`;
+  navPill.style.opacity = '1';
+  navPill.style.transform = `translate3d(${clamped}px, ${y}px, 0) scaleX(1.06) scaleY(1.03)`;
+  const hovered = findTabAt(e.clientX);
+  if (hovered !== navDragHoverBtn) {
+    navDragHoverBtn = hovered;
+    btns.forEach((btn) => btn.setAttribute('aria-current', String(btn === hovered ? 'page' : false)));
+  }
+}, { passive: true });
+
+const finishNavDrag = () => {
+  if (!navDragActive) return;
+  navDragActive = false;
+  navPill.classList.remove('dragging');
+  if (navDragMoved) {
+    navDragJustEnded = true;
+    setTimeout(() => { navDragJustEnded = false; }, 120);
+    const target = navDragHoverBtn;
+    navDragMoved = false;
+    if (target?.dataset.id) {
+      const nextTab = target.dataset.id;
+      const changed = nextTab !== tab;
+      tab = nextTab;
+      syncNavPill();
+      if (changed) render();
+      return;
+    }
+  }
+  syncNavPill();
+};
+window.addEventListener('pointerup', finishNavDrag);
+window.addEventListener('pointercancel', finishNavDrag);
+
+// Keep pill aligned cleanly across resizes and compact dock transitions
+const navResizeObserver = new ResizeObserver(() => {
+  if (navPillInit && !navDragActive) syncNavPill(true);
+});
+navResizeObserver.observe(tabsNav);
+tabsNav.addEventListener('transitionend', (e) => {
+  if (e.target === tabsNav && (e.propertyName === 'max-width' || e.propertyName === 'padding')) {
+    syncNavPill(true);
+  }
+});
 
 /* Shrinking Instagram / Apple Photos style bottom dock on scroll & text input focus */
 let lastScroll = 0;
 $<HTMLElement>('screen').addEventListener('scroll', () => {
   const s = $<HTMLElement>('screen');
-  const nav = $<HTMLElement>('tabs');
   const cur = s.scrollTop;
-  if (cur > lastScroll + 8 && cur > 40) nav.classList.add('compact');
-  else if (cur < lastScroll - 8 || cur <= 16) nav.classList.remove('compact');
+  if (cur > lastScroll + 8 && cur > 40) tabsNav.classList.add('compact');
+  else if (cur < lastScroll - 8 || cur <= 16) tabsNav.classList.remove('compact');
   lastScroll = cur;
 }, { passive: true });
 document.addEventListener('focusin', (e) => {
   const el = e.target as HTMLElement | null;
   if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && (el as HTMLInputElement).type !== 'checkbox' && (el as HTMLInputElement).type !== 'range') {
-    $<HTMLElement>('tabs').classList.add('compact');
+    tabsNav.classList.add('compact');
   }
 });
 document.addEventListener('focusout', () => {
   setTimeout(() => {
     const active = document.activeElement as HTMLElement | null;
     if (!active || (active.tagName !== 'INPUT' && active.tagName !== 'TEXTAREA')) {
-      $<HTMLElement>('tabs').classList.remove('compact');
+      tabsNav.classList.remove('compact');
     }
   }, 120);
 });
