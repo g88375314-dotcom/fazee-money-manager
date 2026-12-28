@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core';
-import { attachOverlayDismiss, uiSay, uiConfirm } from './ui';
+import { attachOverlayDismiss, uiSay, uiSayCode, uiConfirm } from './ui';
 import * as XLSX from 'xlsx';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -37,8 +37,11 @@ export async function viewReceipt(tx: number, changed: () => void) {
   if (!r || typeof r.data !== 'string' || !r.data.startsWith('data:image/')) return attachReceipt(tx, changed);
   const view = document.createElement('div');
   view.className = 'overlay';
-  view.innerHTML = '<img alt="Receipt"><div class="actions"><button class="primary">Close</button><button class="danger">Remove</button></div>';
-  view.querySelector('img')!.src = r.data;
+  view.innerHTML = '<img alt="Receipt" class="img-swap" decoding="async"><div class="actions"><button class="primary">Close</button><button class="danger">Remove</button></div>';
+  const img = view.querySelector('img')!;
+  img.onload = () => img.classList.add('loaded');
+  img.src = r.data;
+  if (img.complete) img.classList.add('loaded');
   const closeView = attachOverlayDismiss(view, () => view.remove());
   const [close, remove] = view.querySelectorAll('button');
   close.onclick = closeView;
@@ -172,7 +175,7 @@ export async function safetySettings(screen: HTMLElement, toast: (t: string) => 
       if (!/^\d{4,}$/.test(pin)) return toast('Use at least 4 digits.');
       const salt = crypto.randomUUID();
       const code = crypto.randomUUID().slice(0, 8);
-      await uiSay(`Write down this recovery code. It is shown only once:\n\n${code}`);
+      await uiSayCode('Write down this recovery code. It is shown only once:', code);
       if (!await uiConfirm('Have you written it down?')) return;
       await SecureStorage.set('lock', { salt, pin: await hash(salt + pin), recovery: await hash(salt + code), finger: !!el('finger').value });
       await refresh();

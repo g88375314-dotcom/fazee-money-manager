@@ -128,6 +128,16 @@ export async function udhaarScreen(screen: HTMLElement, c: Ctx) {
   });
   const accName = (id: number | null) => accs.find((a) => a.id === id)?.name ?? '';
   const actions = (r: any) => `<button class="icon-btn sm" data-edit="${r.id}" title="Edit" aria-label="Edit">${icons.pencil}</button>`;
+  const todayIso = c.now().slice(0, 10);
+  const dueBadge = (name: string) => {
+    const due = list.find((p) => p.name === name)?.due;
+    if (!due) return '';
+    const diff = Math.round((Date.parse(due + 'T12:00') - Date.parse(todayIso + 'T12:00')) / 86400000);
+    if (diff < 0) return ` · <span class="urgency-tag neg">Overdue (${Math.abs(diff)}d late)</span>`;
+    if (diff === 0) return ` · <span class="urgency-tag neg">Urgent · Due today</span>`;
+    if (diff <= 5) return ` · <span class="urgency-tag warn">Due soon (in ${diff}d)</span>`;
+    return ` · Due ${day(due)}`;
+  };
   screen.innerHTML = `<ul class="balances"><li data-tone="pos"><span>Owed to me</span><b class="tone-amt">${c.rs(sum(1))}</b></li><li data-tone="neg"><span>I owe</span><b class="tone-amt">${c.rs(sum(-1))}</b></li></ul>
     <details class="card"><summary>Add udhaar</summary>
       <label>What happened<select id="type">${Object.entries(UDHAAR).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
@@ -135,7 +145,7 @@ export async function udhaarScreen(screen: HTMLElement, c: Ctx) {
       <label><span id="accLabel">Given from</span><select id="acc">${options(accs, 1, c.esc)}<option value="0">Old udhaar (balances unchanged)</option></select></label>
       <div class="actions"><button class="primary" id="save">Save</button></div></details>
     ${loans.filter((l) => l.left > 0).map((l) => `<div class="card" data-tone="${l.type === 'lend' ? 'pos' : 'neg'}"><div><b>${c.esc(l.name)}</b>
-      ${l.type === 'lend' ? 'owes me' : '· I owe'} <b class="tone-amt">${c.rs(l.left)}</b><small>${day(l.date)} · originally ${c.rs(l.amount)}</small></div>
+      ${l.type === 'lend' ? 'owes me' : '· I owe'} <b class="tone-amt">${c.rs(l.left)}</b><small>${day(l.date)} · originally ${c.rs(l.amount)}${dueBadge(l.name)}</small></div>
       <div class="actions"><button class="primary" data-paid="${l.id}">${l.type === 'lend' ? 'Has paid' : 'I have paid'}</button>${actions(l)}</div></div>`).join('')}
     <details class="card" data-tone="info"><summary>Udhaar history</summary>
       ${loans.filter((l) => !l.left).map((l) => `<small>Settled: ${c.esc(l.name)} · ${c.rs(l.amount)} · ${day(l.date)}</small>`).join('')}

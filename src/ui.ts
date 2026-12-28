@@ -112,13 +112,14 @@ export function animateOriginClose(
 }
 
 // In-app replacements for the system alert, confirm and prompt boxes.
-function box(message: string, buttons: string[], value?: string): Promise<string | null> {
+function box(message: string, buttons: string[], value?: string, code?: string): Promise<string | null> {
   return new Promise((done) => {
     const d = document.createElement('dialog');
     d.setAttribute('aria-modal', 'true');
-    d.innerHTML = `<p></p>${value === undefined ? '' : '<input>'}<menu>${buttons.map((b, i) =>
+    d.innerHTML = `<p></p>${code ? '<code class="code-text"></code>' : ''}${value === undefined ? '' : '<input>'}<menu>${buttons.map((b, i) =>
       `<button type="button" class="${i === buttons.length - 1 ? 'primary' : ''}">${b}</button>`).join('')}</menu>`;
     d.querySelector('p')!.textContent = message;
+    if (code) d.querySelector('code')!.textContent = code;
     const input = d.querySelector('input');
     const btns = d.querySelectorAll('button');
     if (input) input.value = value!;
@@ -166,6 +167,7 @@ export function attachOverlayDismiss(view: HTMLElement, onClose?: () => void) {
 }
 
 export const uiSay = (m: string) => box(m, ['OK']).then(() => undefined);
+export const uiSayCode = (m: string, code: string) => box(m, ['OK'], undefined, code).then(() => undefined);
 export const uiConfirm = (m: string) => box(m, ['Cancel', 'Yes']).then((r) => r !== null);
 export const uiPrompt = (m: string, value = '') => box(m, ['Cancel', 'Save'], value);
 export const spentLabel: Record<string, string> = { expense: 'Spent from', fee: 'Paid from', income: 'Received in',

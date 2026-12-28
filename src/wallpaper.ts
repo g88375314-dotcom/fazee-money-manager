@@ -168,6 +168,8 @@ function veilColor(cfg: ChatBgCfg, dark: boolean): string {
   return dark ? `rgba(8, 10, 14, ${alpha})` : `rgba(250, 251, 253, ${alpha})`;
 }
 
+const decodedUrlCache = new Set<string>();
+
 export function paintBgTarget(
   imgEl: HTMLElement | null,
   veilEl: HTMLElement | null,
@@ -179,21 +181,43 @@ export function paintBgTarget(
   if (!imgEl || !veilEl) return;
   if (!imageUrl) {
     imgEl.style.backgroundImage = '';
+    imgEl.dataset.src = '';
     veilEl.style.background = 'transparent';
     return;
   }
-  const safeUrl = imageUrl.replace(/"/g, '\\"');
-  const bleed = cfg.blur > 0 ? Math.round((isPreview ? cfg.blur * 0.7 : cfg.blur) * 2 + 8) : 0;
-  imgEl.style.inset = bleed ? `-${bleed}px` : '0';
-  imgEl.style.backgroundImage = `url("${safeUrl}")`;
-  imgEl.style.backgroundRepeat = cfg.fit === 'repeat' ? 'repeat' : 'no-repeat';
-  imgEl.style.backgroundSize = cfg.fit === 'repeat' ? `${Math.round(cfg.zoom * (isPreview ? 0.65 : 1.8))}px auto` : cfg.fit;
-  imgEl.style.backgroundPosition = cfg.pos;
-  imgEl.style.opacity = (cfg.opacity / 100).toFixed(2);
-  const blurPx = isPreview ? (cfg.blur * 0.55).toFixed(1) : String(cfg.blur);
-  imgEl.style.filter = `blur(${blurPx}px) brightness(${cfg.brightness}%) saturate(${cfg.saturation}%)`;
-  imgEl.style.transform = cfg.fit === 'repeat' ? 'none' : `scale(${(cfg.zoom / 100).toFixed(2)})`;
-  veilEl.style.background = veilColor(cfg, dark);
+  const applyStyles = () => {
+    const safeUrl = imageUrl.replace(/"/g, '\\"');
+    const bleed = cfg.blur > 0 ? Math.round((isPreview ? cfg.blur * 0.7 : cfg.blur) * 2 + 8) : 0;
+    imgEl.style.inset = bleed ? `-${bleed}px` : '0';
+    imgEl.style.backgroundImage = `url("${safeUrl}")`;
+    imgEl.dataset.src = imageUrl;
+    imgEl.style.backgroundRepeat = cfg.fit === 'repeat' ? 'repeat' : 'no-repeat';
+    imgEl.style.backgroundSize = cfg.fit === 'repeat' ? `${Math.round(cfg.zoom * (isPreview ? 0.65 : 1.8))}px auto` : cfg.fit;
+    imgEl.style.backgroundPosition = cfg.pos;
+    imgEl.style.opacity = (cfg.opacity / 100).toFixed(2);
+    const blurPx = isPreview ? (cfg.blur * 0.55).toFixed(1) : String(cfg.blur);
+    imgEl.style.filter = `blur(${blurPx}px) brightness(${cfg.brightness}%) saturate(${cfg.saturation}%)`;
+    imgEl.style.transform = cfg.fit === 'repeat' ? 'none' : `scale(${(cfg.zoom / 100).toFixed(2)})`;
+    veilEl.style.background = veilColor(cfg, dark);
+  };
+  if (imgEl.dataset.src === imageUrl || decodedUrlCache.has(imageUrl)) {
+    applyStyles();
+    return;
+  }
+  // Keep the current image visible while decoding the next one to avoid mid-swap flashing.
+  const loader = new Image();
+  loader.decoding = 'async';
+  loader.src = imageUrl;
+  const commit = () => {
+    decodedUrlCache.add(imageUrl);
+    if (imgEl.isConnected) applyStyles();
+  };
+  if (typeof loader.decode === 'function') {
+    loader.decode().then(commit, commit);
+  } else {
+    loader.onload = commit;
+    loader.onerror = commit;
+  }
 }
 
 export function applyChatBg(cfg: ChatBgCfg, imageUrl: string | null, _activeTab: string, dark: boolean) {

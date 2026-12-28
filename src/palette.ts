@@ -430,18 +430,44 @@ export function applyPalette(dark: boolean, id = getPaletteId(), customHex = get
   const bg = dark ? p.darkBg : p.lightBg;
   const bg2 = dark ? p.darkBg2 : p.lightBg2;
   const bg3 = dark ? p.darkBg3 : p.lightBg3;
+  // Dark mode elevation: background (darkest) < card (lighter) < popup (lightest).
   const card = dark ? p.darkCard : p.lightCard;
+  const [, , darkBgL] = hexToHsl(p.darkBg);
+  const [, , darkCardL] = hexToHsl(p.darkCard);
+  const popupSat = clamp(rawS * 0.34, 8, 28);
+  const popupL = dark ? Math.max(darkCardL + 7.5, darkBgL + 13, 20) : 99.5;
+  const popupBg = dark ? hslToHex(h, popupSat, clamp(popupL, 18, 26)) : '#ffffff';
+  const popupEdge = dark ? rgba(hslToHex(h, clamp(rawS * 0.3, 8, 24), 80), 0.22) : rgba(p.main, 0.14);
   const surfaceSoft = dark ? p.darkSurfaceSoft : p.lightSurfaceSoft;
   const ink = dark ? p.darkInk : p.lightInk;
   const muted = dark ? p.darkMuted : p.lightMuted;
   const switchBg = dark ? p.darkSwitch : p.lightSwitch;
   const softLight = hslToHex(h, softSat, 89);
   const softInkLight = hslToHex(h, clamp(rawS, 16, 58), 21);
-  const softDark = hslToHex(h, clamp(rawS * 0.55, 14, 38), 17);
+  const softDark = hslToHex(h, clamp(rawS * 0.55, 14, 38), 18);
   const softInkDark = hslToHex(h, clamp(rawS * 0.65, 18, 58), 84);
   const [mr, mg, mb] = hexToRgb(activeMain);
   const [ir, ig, ib] = hexToRgb(ink);
   const [cr, cg, cb] = hexToRgb(card);
+  const [pr, pg, pb] = hexToRgb(popupBg);
+
+  // Subtle hue nudge keeps semantic status colors native to the active palette temperature.
+  const hueNudge = (base: number) => {
+    const delta = ((h - base + 540) % 360) - 180;
+    return (base + clamp(delta * 0.12, -14, 14) + 360) % 360;
+  };
+  const posH = hueNudge(158);
+  const negH = hueNudge(348);
+  const warnH = hueNudge(38);
+  const posHex = dark ? hslToHex(posH, 42, 62) : hslToHex(posH, 52, 26);
+  const negHex = dark ? hslToHex(negH, 54, 70) : hslToHex(negH, 52, 38);
+  const warnHex = dark ? hslToHex(warnH, 50, 72) : hslToHex(warnH, 60, 30);
+
+  // Eased multi-stop gradient helper for smooth fades with zero hard bands.
+  const easedGrad = (angle: string, c1: string, c2: string, c3?: string) =>
+    c3
+      ? `linear-gradient(${angle}, ${c1} 0%, ${c2} 50%, ${c3} 100%)`
+      : `linear-gradient(${angle}, ${c1} 0%, color-mix(in srgb, ${c1} 68%, ${c2}) 28%, color-mix(in srgb, ${c1} 32%, ${c2}) 68%, ${c2} 100%)`;
 
   // Vivid, unmistakable theme-tinted background washes for Liquid Glass & flat mode.
   const meshLight1 = hslToHex(h, clamp(rawS * 0.85, 22, 62), 62);
@@ -454,29 +480,43 @@ export function applyPalette(dark: boolean, id = getPaletteId(), customHex = get
   const meshDark3 = hslToHex(h - 22, clamp(rawS * 0.58, 16, 44), 30);
   const meshDark4 = hslToHex(h + 44, 42, 34);
 
-  const bgGrad = `linear-gradient(158deg, ${bg} 0%, ${bg2} 50%, ${bg3} 100%)`;
+  const bgGrad = `linear-gradient(158deg, ${bg} 0%, color-mix(in srgb, ${bg} 62%, ${bg2}) 26%, ${bg2} 52%, color-mix(in srgb, ${bg2} 54%, ${bg3}) 78%, ${bg3} 100%)`;
 
-  const gradLight = `linear-gradient(155deg, ${p.logo[0]} 0%, ${p.main} 100%)`;
-  const gradLightGlass = `linear-gradient(155deg, ${rgba(p.logo[0], 0.94)} 0%, ${rgba(p.main, 0.96)} 100%)`;
-  const gradLightHover = `linear-gradient(155deg, ${hslToHex(h, clamp(rawS * 0.45, 8, 30), 13)} 0%, ${p.mainStrong} 100%)`;
-  const gradDark = `linear-gradient(155deg, ${p.darkMain} 0%, ${p.darkMainStrong} 100%)`;
-  const gradDarkHover = `linear-gradient(155deg, ${hslToHex(h, clamp(rawS, 18, 72), 62)} 0%, ${hslToHex(h, clamp(rawS, 16, 72), 45)} 100%)`;
+  const gradLight = easedGrad('155deg', p.logo[0], p.main);
+  const gradLightGlass = easedGrad('155deg', rgba(p.logo[0], 0.94), rgba(p.main, 0.96));
+  const gradLightHover = easedGrad('155deg', hslToHex(h, clamp(rawS * 0.45, 8, 30), 13), p.mainStrong);
+  const gradDark = easedGrad('155deg', p.darkMain, p.darkMainStrong);
+  const gradDarkHover = easedGrad('155deg', hslToHex(h, clamp(rawS, 18, 72), 62), hslToHex(h, clamp(rawS, 16, 72), 45));
 
-  // Harmonized Info & Vault card surfaces so entire UI reflects the active theme.
-  const infoBgLight = `linear-gradient(160deg, ${rgba(hslToHex(h, clamp(rawS * 0.58, 16, 42), 93), 0.96)}, ${rgba(hslToHex(h, clamp(rawS * 0.65, 18, 46), 88), 0.92)})`;
-  const infoGlassLight = `linear-gradient(160deg, ${rgba(hslToHex(h, clamp(rawS * 0.6, 18, 44), 94), 'var(--glass-hi, 0.80)')}, ${rgba(hslToHex(h, clamp(rawS * 0.68, 20, 48), 87), 'var(--glass-lo, 0.62)')})`;
-  const infoBgDark = `linear-gradient(160deg, ${rgba(hslToHex(h, clamp(rawS * 0.58, 18, 46), 19), 0.94)}, ${rgba(hslToHex(h, clamp(rawS * 0.58, 18, 46), 13), 0.90)})`;
-  const infoGlassDark = `linear-gradient(160deg, ${rgba(hslToHex(h, clamp(rawS * 0.62, 20, 48), 23), 'var(--glass-hi, 0.74)')}, ${rgba(hslToHex(h, clamp(rawS * 0.58, 18, 46), 14), 'var(--glass-lo, 0.56)')})`;
+  // Harmonized Info, Vault, Pos, Neg, Warn card surfaces with eased fades.
+  const infoBgLight = easedGrad('160deg', rgba(hslToHex(h, clamp(rawS * 0.54, 14, 40), 94), 0.96), rgba(hslToHex(h, clamp(rawS * 0.6, 16, 44), 89), 0.92));
+  const infoGlassLight = easedGrad('160deg', rgba(hslToHex(h, clamp(rawS * 0.56, 16, 42), 95), 'var(--glass-hi, 0.80)'), rgba(hslToHex(h, clamp(rawS * 0.64, 18, 46), 88), 'var(--glass-lo, 0.62)'));
+  const infoBgDark = easedGrad('160deg', rgba(hslToHex(h, clamp(rawS * 0.52, 16, 42), 19.5), 0.95), rgba(hslToHex(h, clamp(rawS * 0.52, 16, 42), 14), 0.91));
+  const infoGlassDark = easedGrad('160deg', rgba(hslToHex(h, clamp(rawS * 0.56, 18, 44), 23), 'var(--glass-hi, 0.78)'), rgba(hslToHex(h, clamp(rawS * 0.52, 16, 42), 15), 'var(--glass-lo, 0.60)'));
 
   const vh = h - 22;
-  const vaultBgLight = `linear-gradient(160deg, ${rgba(hslToHex(vh, clamp(rawS * 0.35, 10, 28), 93), 0.96)}, ${rgba(hslToHex(vh, clamp(rawS * 0.4, 12, 32), 88), 0.92)})`;
-  const vaultGlassLight = `linear-gradient(160deg, ${rgba(hslToHex(vh, clamp(rawS * 0.35, 10, 28), 94), 'var(--glass-hi, 0.80)')}, ${rgba(hslToHex(vh, clamp(rawS * 0.42, 12, 32), 88), 'var(--glass-lo, 0.62)')})`;
-  const vaultBgDark = `linear-gradient(160deg, ${rgba(hslToHex(vh, clamp(rawS * 0.38, 12, 30), 18), 0.94)}, ${rgba(hslToHex(vh, clamp(rawS * 0.38, 12, 30), 12), 0.90)})`;
-  const vaultGlassDark = `linear-gradient(160deg, ${rgba(hslToHex(vh, clamp(rawS * 0.4, 14, 32), 21), 'var(--glass-hi, 0.74)')}, ${rgba(hslToHex(vh, clamp(rawS * 0.38, 12, 30), 13), 'var(--glass-lo, 0.56)')})`;
+  const vaultBgLight = easedGrad('160deg', rgba(hslToHex(vh, clamp(rawS * 0.34, 10, 26), 94), 0.96), rgba(hslToHex(vh, clamp(rawS * 0.38, 12, 30), 89), 0.92));
+  const vaultGlassLight = easedGrad('160deg', rgba(hslToHex(vh, clamp(rawS * 0.34, 10, 26), 95), 'var(--glass-hi, 0.80)'), rgba(hslToHex(vh, clamp(rawS * 0.4, 12, 30), 89), 'var(--glass-lo, 0.62)'));
+  const vaultBgDark = easedGrad('160deg', rgba(hslToHex(vh, clamp(rawS * 0.36, 12, 28), 19), 0.95), rgba(hslToHex(vh, clamp(rawS * 0.36, 12, 28), 13.5), 0.91));
+  const vaultGlassDark = easedGrad('160deg', rgba(hslToHex(vh, clamp(rawS * 0.38, 14, 30), 22), 'var(--glass-hi, 0.78)'), rgba(hslToHex(vh, clamp(rawS * 0.36, 12, 28), 14.5), 'var(--glass-lo, 0.60)'));
 
+  const posBgLight = easedGrad('160deg', rgba(hslToHex(posH, 40, 94), 0.96), rgba(hslToHex(posH, 42, 89), 0.92));
+  const posBgDark = easedGrad('160deg', rgba(hslToHex(posH, 32, 18.5), 0.95), rgba(hslToHex(posH, 32, 13.5), 0.91));
+  const negBgLight = easedGrad('160deg', rgba(hslToHex(negH, 44, 95), 0.96), rgba(hslToHex(negH, 44, 90), 0.92));
+  const negBgDark = easedGrad('160deg', rgba(hslToHex(negH, 34, 19), 0.95), rgba(hslToHex(negH, 34, 14), 0.91));
+  const warnBgLight = easedGrad('160deg', rgba(hslToHex(warnH, 52, 95), 0.96), rgba(hslToHex(warnH, 48, 89), 0.92));
+  const warnBgDark = easedGrad('160deg', rgba(hslToHex(warnH, 36, 19), 0.95), rgba(hslToHex(warnH, 36, 14), 0.91));
+
+  // Palette-tinted shadows (no flat neutral gray smudges on colored surfaces).
+  const shadowInk = dark ? hslToHex(h, clamp(rawS * 0.55, 14, 42), 3) : hslToHex(h, clamp(rawS * 0.45, 10, 32), 16);
+  s.setProperty('--shadow-tint', shadowInk);
   s.setProperty('--bg', bg);
   s.setProperty('--bg-grad', bgGrad);
   s.setProperty('--card', card);
+  s.setProperty('--surface-bg', dark ? rgba(card, 0.96) : rgba(card, 0.94));
+  s.setProperty('--popup-bg', popupBg);
+  s.setProperty('--popup-rgb', `${pr}, ${pg}, ${pb}`);
+  s.setProperty('--popup-edge', popupEdge);
   s.setProperty('--surface-soft', surfaceSoft);
   s.setProperty('--ink', ink);
   s.setProperty('--muted', muted);
@@ -487,34 +527,51 @@ export function applyPalette(dark: boolean, id = getPaletteId(), customHex = get
   s.setProperty('--gold', activeGold);
   s.setProperty('--main-rgb', `${mr}, ${mg}, ${mb}`);
   s.setProperty('--card-rgb', `${cr}, ${cg}, ${cb}`);
-  s.setProperty('--edge', dark ? `rgba(255, 255, 255, 0.11)` : `rgba(${ir}, ${ig}, ${ib}, 0.11)`);
-  s.setProperty('--hover-edge', dark ? rgba(activeAccent, 0.38) : rgba(p.main, 0.28));
+  s.setProperty('--edge', dark ? rgba(hslToHex(h, clamp(rawS * 0.25, 6, 20), 86), 0.12) : rgba(ink, 0.10));
+  s.setProperty('--hover-edge', dark ? rgba(activeAccent, 0.40) : rgba(p.main, 0.28));
   s.setProperty('--soft', dark ? softDark : softLight);
   s.setProperty('--soft-ink', dark ? softInkDark : softInkLight);
+  s.setProperty('--danger', negHex);
+  s.setProperty('--danger-bg', dark ? rgba(hslToHex(negH, 42, 34), 0.24) : rgba(hslToHex(negH, 46, 95), 0.95));
+  s.setProperty('--danger-edge', rgba(negHex, dark ? 0.30 : 0.24));
   s.setProperty('--btn-bg', dark
-    ? `linear-gradient(180deg, ${hslToHex(h, clamp(rawS * 0.42, 12, 34), 19)} 0%, ${hslToHex(h, clamp(rawS * 0.45, 12, 36), 13)} 100%)`
-    : `linear-gradient(180deg, ${hslToHex(h, clamp(rawS * 0.35, 10, 28), 99)} 0%, ${hslToHex(h, clamp(rawS * 0.48, 14, 38), 91)} 100%)`);
+    ? easedGrad('180deg', hslToHex(h, clamp(rawS * 0.38, 10, 30), 21), hslToHex(h, clamp(rawS * 0.4, 10, 32), 15.5))
+    : easedGrad('180deg', hslToHex(h, clamp(rawS * 0.3, 8, 24), 99), hslToHex(h, clamp(rawS * 0.42, 12, 32), 91)));
   s.setProperty('--btn-hover', dark
-    ? `linear-gradient(180deg, ${hslToHex(h, clamp(rawS * 0.45, 14, 36), 24)} 0%, ${hslToHex(h, clamp(rawS * 0.45, 14, 36), 17)} 100%)`
-    : `linear-gradient(180deg, ${hslToHex(h, clamp(rawS * 0.42, 12, 32), 96)} 0%, ${hslToHex(h, clamp(rawS * 0.55, 16, 44), 87)} 100%)`);
-  s.setProperty('--btn-border', dark ? `rgba(255, 255, 255, 0.14)` : rgba(p.main, 0.18));
+    ? easedGrad('180deg', hslToHex(h, clamp(rawS * 0.4, 12, 32), 26), hslToHex(h, clamp(rawS * 0.42, 12, 34), 19.5))
+    : easedGrad('180deg', hslToHex(h, clamp(rawS * 0.36, 10, 28), 96), hslToHex(h, clamp(rawS * 0.48, 14, 38), 87)));
+  s.setProperty('--btn-border', dark ? rgba(hslToHex(h, 20, 88), 0.15) : rgba(p.main, 0.18));
   s.setProperty('--glass-surface', dark
-    ? `linear-gradient(160deg, rgba(${cr}, ${cg}, ${cb}, var(--glass-hi, 0.78)) 0%, ${rgba(bg, 'var(--glass-lo, 0.58)')} 100%)`
-    : `linear-gradient(160deg, rgba(255, 255, 255, var(--glass-hi, 0.84)) 0%, rgba(${cr}, ${cg}, ${cb}, var(--glass-lo, 0.66)) 100%)`);
+    ? easedGrad('160deg', rgba(hslToHex(h, clamp(rawS * 0.42, 10, 34), clamp(darkCardL + 4.5, 14, 21)), 'var(--glass-hi, 0.80)'), rgba(card, 'var(--glass-lo, 0.62)'))
+    : easedGrad('160deg', 'rgba(255, 255, 255, var(--glass-hi, 0.84))', rgba(card, 'var(--glass-lo, 0.66)')));
   s.setProperty('--glass-btn-bg', dark
-    ? `linear-gradient(160deg, ${rgba(hslToHex(h, clamp(rawS * 0.48, 14, 38), 22), 'var(--glass-btn-hi, 0.80)')} 0%, ${rgba(bg, 'var(--glass-btn-lo, 0.60)')} 100%)`
-    : `linear-gradient(160deg, rgba(255, 255, 255, var(--glass-btn-hi, 0.88)) 0%, ${rgba(surfaceSoft, 'var(--glass-btn-lo, 0.68)')} 100%)`);
+    ? easedGrad('160deg', rgba(hslToHex(h, clamp(rawS * 0.44, 12, 34), clamp(darkCardL + 9, 19, 25)), 'var(--glass-btn-hi, 0.82)'), rgba(card, 'var(--glass-btn-lo, 0.64)'))
+    : easedGrad('160deg', 'rgba(255, 255, 255, var(--glass-btn-hi, 0.88))', rgba(surfaceSoft, 'var(--glass-btn-lo, 0.68)')));
   s.setProperty('--glass-btn-hover', dark
-    ? `linear-gradient(160deg, ${rgba(hslToHex(h, clamp(rawS * 0.5, 14, 40), 28), 0.88)} 0%, ${rgba(card, 0.74)} 100%)`
-    : `linear-gradient(160deg, rgba(255, 255, 255, 0.96) 0%, ${rgba(softLight, 0.82)} 100%)`);
+    ? easedGrad('160deg', rgba(hslToHex(h, clamp(rawS * 0.46, 12, 36), clamp(darkCardL + 13, 24, 30)), 0.90), rgba(popupBg, 0.78))
+    : easedGrad('160deg', 'rgba(255, 255, 255, 0.96)', rgba(softLight, 0.82)));
+  s.setProperty('--tone-pos-bg', dark ? posBgDark : posBgLight);
+  s.setProperty('--tone-pos-edge', rgba(posHex, dark ? 0.26 : 0.22));
+  s.setProperty('--tone-pos-ink', posHex);
+  s.setProperty('--tone-pos-shadow', rgba(hslToHex(posH, 48, dark ? 10 : 28), dark ? 0.42 : 0.14));
+  s.setProperty('--tone-neg-bg', dark ? negBgDark : negBgLight);
+  s.setProperty('--tone-neg-edge', rgba(negHex, dark ? 0.28 : 0.22));
+  s.setProperty('--tone-neg-ink', negHex);
+  s.setProperty('--tone-neg-shadow', rgba(hslToHex(negH, 48, dark ? 10 : 32), dark ? 0.42 : 0.14));
+  s.setProperty('--tone-warn-bg', dark ? warnBgDark : warnBgLight);
+  s.setProperty('--tone-warn-edge', rgba(warnHex, dark ? 0.28 : 0.26));
+  s.setProperty('--tone-warn-ink', warnHex);
+  s.setProperty('--tone-warn-shadow', rgba(hslToHex(warnH, 52, dark ? 10 : 30), dark ? 0.42 : 0.14));
   s.setProperty('--tone-info-bg', dark ? infoBgDark : infoBgLight);
   s.setProperty('--tone-info-glass', dark ? infoGlassDark : infoGlassLight);
   s.setProperty('--tone-info-edge', dark ? rgba(activeAccent, 0.30) : rgba(p.main, 0.24));
   s.setProperty('--tone-info-ink', dark ? activeAccent : p.mainStrong);
+  s.setProperty('--tone-info-shadow', rgba(dark ? p.darkMainStrong : p.mainStrong, dark ? 0.42 : 0.16));
   s.setProperty('--tone-vault-bg', dark ? vaultBgDark : vaultBgLight);
   s.setProperty('--tone-vault-glass', dark ? vaultGlassDark : vaultGlassLight);
   s.setProperty('--tone-vault-edge', dark ? rgba(hslToHex(vh, 30, 72), 0.24) : rgba(hslToHex(vh, 32, 34), 0.20));
   s.setProperty('--tone-vault-ink', dark ? hslToHex(vh, 34, 80) : hslToHex(vh, 34, 28));
+  s.setProperty('--tone-vault-shadow', rgba(hslToHex(vh, 32, dark ? 8 : 26), dark ? 0.42 : 0.14));
   s.setProperty('--logo-1', p.logo[0]);
   s.setProperty('--logo-2', p.logo[1]);
   s.setProperty('--logo-dot', p.logo[2]);
@@ -524,10 +581,10 @@ export function applyPalette(dark: boolean, id = getPaletteId(), customHex = get
   s.setProperty('--primary-shadow', rgba(dark ? p.darkMainStrong : p.mainStrong, 0.38));
   s.setProperty('--bubble-mine-bg', dark ? gradDark : gradLight);
   s.setProperty('--bubble-mine-glass', dark ? gradDark : gradLightGlass);
-  s.setProperty('--focus-ring', rgba(activeMain, 0.22));
+  s.setProperty('--focus-ring', rgba(activeMain, dark ? 0.34 : 0.26));
   s.setProperty('--glass-nav-active', dark
-    ? `linear-gradient(160deg, ${rgba(p.darkMainStrong, 0.84)}, ${rgba(softDark, 0.76)})`
-    : `linear-gradient(160deg, rgba(255, 255, 255, 0.96), ${rgba(softLight, 0.88)})`);
+    ? easedGrad('160deg', rgba(p.darkMainStrong, 0.84), rgba(softDark, 0.76))
+    : easedGrad('160deg', 'rgba(255, 255, 255, 0.96)', rgba(softLight, 0.88)));
   s.setProperty('--mesh-1', dark ? rgba(meshDark1, 0.38) : rgba(meshLight1, 0.34));
   s.setProperty('--mesh-2', dark ? rgba(meshDark2, 0.30) : rgba(meshLight2, 0.32));
   s.setProperty('--mesh-3', dark ? rgba(meshDark3, 0.28) : rgba(meshLight3, 0.28));
@@ -537,6 +594,9 @@ export function applyPalette(dark: boolean, id = getPaletteId(), customHex = get
     const boot: Record<string, string> = {
       '--bg': bg,
       '--bg-grad': bgGrad,
+      '--card': card,
+      '--popup-bg': popupBg,
+      '--popup-rgb': `${pr}, ${pg}, ${pb}`,
       '--ink': ink,
       '--muted': muted,
       '--logo-1': p.logo[0],

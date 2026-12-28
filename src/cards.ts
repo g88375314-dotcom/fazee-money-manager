@@ -185,9 +185,9 @@ export async function scheduleCardReminder(acc: any, dueDate: string, owed: numb
 
 export function cardDueLabel(m: CardMetrics): { text: string; tone: 'pos' | 'warn' | 'neg' | 'info' } {
   if (m.owed <= 0) return { text: 'Paid up', tone: 'pos' };
-  if (m.daysToDue < 0) return { text: `Overdue ${Math.abs(m.daysToDue)}d`, tone: 'neg' };
-  if (m.daysToDue === 0) return { text: 'Due today', tone: 'neg' };
-  if (m.daysToDue <= 5) return { text: `Due in ${m.daysToDue}d`, tone: 'warn' };
+  if (m.daysToDue < 0) return { text: `Overdue · ${Math.abs(m.daysToDue)} ${Math.abs(m.daysToDue) === 1 ? 'day' : 'days'} late`, tone: 'neg' };
+  if (m.daysToDue === 0) return { text: 'Urgent · Due today', tone: 'neg' };
+  if (m.daysToDue <= 5) return { text: `Due soon · in ${m.daysToDue} ${m.daysToDue === 1 ? 'day' : 'days'}`, tone: 'warn' };
   return { text: `Due ${shortDate(m.dueDate)}`, tone: 'info' };
 }
 

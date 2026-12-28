@@ -9,7 +9,7 @@ import { SUGGESTED_CATEGORIES, setAccounts } from './parser';
 import { ACCOUNT_KIND_LABEL, cardModal, type AccountKind } from './cards';
 import { adjustInstallmentForTx } from './installments';
 import { editEntry, sheet } from './udhaar';
-import { debounce, esc, formatRs as rs, localNow as now, parsePaisa as paisa, rafThrottle, safeJsonParse } from './utils';
+import { debounce, esc, formatRs as rs, localNow as now, middleTruncate, parsePaisa as paisa, rafThrottle, safeJsonParse } from './utils';
 import { backupDue, safetySettings, unlock, viewReceipt } from './safety';
 import { aiSettings, readPending, retry } from './ai';
 import { statsScreen } from './stats';
@@ -585,7 +585,7 @@ async function draw() {
       $('file').value = '';
       if (!f) return;
       try {
-        if (await restore(f)) { await render(); toast('Restored'); }
+        if (await restore(f)) { await render(); toast(`Restored ${middleTruncate(f?.name ?? 'backup.json')}`); }
       } catch (e: any) {
         toast(e?.message ?? 'Could not restore backup.');
       }

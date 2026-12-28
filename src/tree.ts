@@ -179,7 +179,7 @@ export async function budgetTree(box: HTMLElement, c: Ctx, prefetchedBudgets?: A
         </span>
         <span class="figures">
           <span>Spent <strong class="nowrap">${c.rs(used)}</strong></span>
-          <span class="nowrap ${isOver ? 'fig-over' : 'fig-left'}">${isOver ? 'Over ' + c.rs(used - limit) : c.rs(limit - used) + ' left'}</span>
+          <span class="nowrap ${isOver ? 'fig-over' : percent >= 80 ? 'fig-warn' : 'fig-left'}">${isOver ? 'Over limit · ' + c.rs(used - limit) : percent >= 80 ? 'Near limit · ' + c.rs(limit - used) + ' left' : c.rs(limit - used) + ' left'}</span>
         </span>`
       : `<span class="bh-top">
           <span class="bh-title"><b>${c.esc(name)}</b>${chev}</span>
