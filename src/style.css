@@ -580,7 +580,7 @@ html.has-chat-bg header .header-icon-btn {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 10px 4px 12px;
+  padding: 4px 6px 4px 12px;
   border-radius: 999px;
   border: 1px solid var(--edge);
   background: var(--surface-bg);
@@ -616,21 +616,22 @@ html.has-chat-bg header .header-icon-btn {
 }
 
 .ring-svg {
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
   flex-shrink: 0;
+  display: block;
 }
 
 .ring-track {
   fill: none;
   stroke: var(--surface-soft);
-  stroke-width: 3.5;
+  stroke-width: 3.6;
 }
 
 .ring-fill {
   fill: none;
   stroke: var(--main);
-  stroke-width: 3.5;
+  stroke-width: 3.6;
   stroke-linecap: round;
   transform: rotate(-90deg);
   transform-origin: 50% 50%;
@@ -638,7 +639,7 @@ html.has-chat-bg header .header-icon-btn {
 }
 
 .ring-fill.warn {
-  stroke: #d97706;
+  stroke: var(--tone-warn-ink);
 }
 
 .ring-fill.over {
@@ -650,6 +651,15 @@ html.has-chat-bg header .header-icon-btn {
   font-weight: 800;
   fill: var(--ink);
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.ring-pct.warn {
+  fill: var(--tone-warn-ink);
+}
+
+.ring-pct.over {
+  fill: var(--danger);
 }
 
 .acc-strip {

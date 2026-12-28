@@ -167,17 +167,18 @@ async function updateHeaderRing(): Promise<Awaited<ReturnType<typeof budgetStatu
   const limit = overall ? overall.limit : active.reduce((s, b) => s + b.limit, 0);
   const pct = limit > 0 ? Math.round((used / limit) * 100) : 0;
   const clamped = Math.min(100, Math.max(0, pct));
-  const r = 14;
+  const r = 20;
   const circ = 2 * Math.PI * r;
   const offset = circ * (1 - clamped / 100);
   const cls = pct > 100 ? 'over' : pct >= 80 ? 'warn' : '';
+  const pctLabel = pct > 999 ? '999+' : `${pct}%`;
   ringBtn.hidden = false;
-  ringBtn.setAttribute('aria-label', `Budget: ${rs(used)} used${limit > 0 ? ' of ' + rs(limit) : ''}`);
+  ringBtn.setAttribute('aria-label', `Budget: ${rs(used)} used${limit > 0 ? ' of ' + rs(limit) : ''} (${pct}%)${pct > 100 ? ', over limit' : pct >= 80 ? ', near limit' : ''}`);
   ringBtn.innerHTML = `<span class="ring-meta"><b>${rs(used)}</b><span>${limit > 0 ? 'of ' + rs(limit) : 'No budget'}</span></span>
-    <svg class="ring-svg" viewBox="0 0 36 36" aria-hidden="true">
-      <circle class="ring-track" cx="18" cy="18" r="${r}"/>
-      <circle class="ring-fill ${cls}" cx="18" cy="18" r="${r}" stroke-dasharray="${circ.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"/>
-      <text class="ring-pct" x="18" y="21" text-anchor="middle">${pct}%</text>
+    <svg class="ring-svg" viewBox="0 0 48 48" aria-hidden="true">
+      <circle class="ring-track" cx="24" cy="24" r="${r}"/>
+      <circle class="ring-fill ${cls}" cx="24" cy="24" r="${r}" stroke-dasharray="${circ.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"/>
+      <text class="ring-pct ${cls}" x="24" y="24" text-anchor="middle" dominant-baseline="central">${pctLabel}</text>
     </svg>`;
   ringBtn.onclick = () => { tab = 'budget'; render(); };
   return allBudgets;
