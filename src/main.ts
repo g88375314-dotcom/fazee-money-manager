@@ -312,9 +312,32 @@ async function draw() {
           </div>
         </div>
         <div class="setting-block">
-          <span class="setting-label">Color theme</span>
-          <div class="palette-grid" role="group" aria-label="Color theme">
-            ${PRESETS.map((p) => `<button type="button" class="swatch-btn" data-palette="${p.id}" aria-pressed="${paletteId === p.id}">
+          <div class="slider-head">
+            <span class="setting-label">Color theme</span>
+            <span class="ratio-hint" aria-label="60 percent body, 30 percent structure, 10 percent accent">60 · 30 · 10</span>
+          </div>
+          <div class="ratio-bar" id="ratioBar" aria-hidden="true">
+            <i class="r60" style="background:var(--c60)"></i>
+            <i class="r30" style="background:var(--c30)"></i>
+            <i class="r10" style="background:var(--c10)"></i>
+          </div>
+          <div class="ratio-legend">
+            <span>60% Body</span>
+            <span>30% Structure</span>
+            <span>10% Accent</span>
+          </div>
+          <div class="ratio-grid" role="group" aria-label="60-30-10 palettes">
+            ${PRESETS.filter((p) => p.ratio).map((p) => {
+              const [c60, c30, c10] = p.ratio!;
+              return `<button type="button" class="swatch-btn ratio-swatch" data-palette="${p.id}" aria-pressed="${paletteId === p.id}" title="60% ${c60} · 30% ${c30} · 10% ${c10}">
+                <span class="swatch-bar" aria-hidden="true"><i style="width:60%;background:${c60}"></i><i style="width:30%;background:${c30}"></i><i style="width:10%;background:${c10}"></i></span>
+                <span>${esc(p.name)}</span>
+              </button>`;
+            }).join('')}
+          </div>
+          <span class="setting-label setting-sublabel">Classic themes</span>
+          <div class="palette-grid" role="group" aria-label="Classic color themes">
+            ${PRESETS.filter((p) => !p.ratio).map((p) => `<button type="button" class="swatch-btn" data-palette="${p.id}" aria-pressed="${paletteId === p.id}">
               <span class="swatch-orb" style="background:linear-gradient(135deg, ${p.swatch[0]} 0%, ${p.swatch[1]} 65%, ${p.swatch[2]} 100%)" aria-hidden="true"></span>
               <span>${esc(p.name)}</span>
             </button>`).join('')}
