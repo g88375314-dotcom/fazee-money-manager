@@ -65,21 +65,25 @@ const applyAppearance = (cfg = getGlass(), mode = getTheme(), paletteId = getPal
   const [sr, sg, sb] = getSurfaceRgb(dark, paletteId, customHex);
   if (cfg.on) {
     const t = Math.min(100, Math.max(0, cfg.level)) / 100;
-    const hi = (0.92 - t * 0.30).toFixed(2);
-    const lo = (0.82 - t * 0.38).toFixed(2);
-    const navAlpha = (0.88 - t * 0.32).toFixed(2);
-    const btnHi = (0.90 - t * 0.24).toFixed(2);
-    const btnLo = (0.74 - t * 0.34).toFixed(2);
-    const blur = Math.round(8 + t * 24);
-    const btnBlur = Math.round(6 + t * 14);
-    const sat = Math.round(140 + t * 80);
-    const spec = (0.55 + t * 0.42).toFixed(2);
-    const edge = (0.55 + t * 0.35).toFixed(2);
-    const darkEdge = (0.12 + t * 0.14).toFixed(2);
+    const hi = (0.80 - t * 0.30).toFixed(2);
+    const lo = (0.66 - t * 0.34).toFixed(2);
+    const navAlpha = (0.76 - t * 0.30).toFixed(2);
+    const popupAlpha = (0.84 - t * 0.22).toFixed(2);
+    const btnHi = (0.82 - t * 0.26).toFixed(2);
+    const btnLo = (0.64 - t * 0.32).toFixed(2);
+    const blur = Math.round(14 + t * 22);
+    const btnBlur = Math.round(10 + t * 14);
+    const popupBlur = Math.round(20 + t * 18);
+    const sat = Math.round(155 + t * 65);
+    const spec = (0.60 + t * 0.38).toFixed(2);
+    const edge = (0.58 + t * 0.34).toFixed(2);
+    const darkEdge = (0.14 + t * 0.14).toFixed(2);
     root.style.setProperty('--glass-hi', hi);
     root.style.setProperty('--glass-lo', lo);
     root.style.setProperty('--surface-bg', `rgba(${sr}, ${sg}, ${sb}, ${lo})`);
     root.style.setProperty('--nav-bg', `rgba(${sr}, ${sg}, ${sb}, ${navAlpha})`);
+    root.style.setProperty('--popup-alpha', popupAlpha);
+    root.style.setProperty('--popup-blur', `${popupBlur}px`);
     root.style.setProperty('--glass-btn-hi', btnHi);
     root.style.setProperty('--glass-btn-lo', btnLo);
     root.style.setProperty('--glass-blur', `${blur}px`);
@@ -93,6 +97,8 @@ const applyAppearance = (cfg = getGlass(), mode = getTheme(), paletteId = getPal
     root.style.setProperty('--glass-lo', '1');
     root.style.setProperty('--surface-bg', `rgba(${sr}, ${sg}, ${sb}, 0.96)`);
     root.style.setProperty('--nav-bg', `rgba(${sr}, ${sg}, ${sb}, 0.94)`);
+    root.style.setProperty('--popup-alpha', '0.98');
+    root.style.setProperty('--popup-blur', '0px');
     root.style.setProperty('--glass-btn-hi', '1');
     root.style.setProperty('--glass-btn-lo', '1');
     root.style.setProperty('--glass-blur', '0px');
@@ -108,6 +114,19 @@ applyAppearance();
 darkQuery.addEventListener('change', () => {
   if (getTheme() === 'system') applyAppearance();
 });
+
+const syncHeaderHeight = () => {
+  const hdr = document.querySelector('header');
+  if (!hdr) return;
+  const h = Math.ceil(hdr.getBoundingClientRect().height);
+  if (h > 0) document.documentElement.style.setProperty('--header-h', `${h}px`);
+};
+if (typeof ResizeObserver !== 'undefined') {
+  const hdr = document.querySelector('header');
+  if (hdr) new ResizeObserver(syncHeaderHeight).observe(hdr);
+}
+window.addEventListener('resize', syncHeaderHeight);
+requestAnimationFrame(syncHeaderHeight);
 
 let search = '';
 let filter = '';

@@ -533,12 +533,22 @@ main {
 
 /* Compact left-aligned brand header + right circular budget ring + fixed account strip */
 header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 6;
+  margin-inline: auto;
   padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 6px;
   text-align: left;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+html:not(.liquid-glass) header {
+  background: var(--bg);
 }
 
 .header-top {
@@ -785,7 +795,9 @@ main {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 6px 14px calc(86px + env(safe-area-inset-bottom, 0px));
+  padding: calc(var(--header-h, 128px) + 8px) 14px calc(96px + env(safe-area-inset-bottom, 0px));
+  scroll-padding-top: calc(var(--header-h, 128px) + 12px);
+  scroll-padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
 }
 
 main > * {
@@ -844,10 +856,10 @@ html.dark.liquid-glass .budget-ring {
 
 html.dark.liquid-glass #toast,
 html.dark.liquid-glass dialog {
-  background: rgba(var(--popup-rgb), 0.92);
+  background: rgba(var(--popup-rgb), var(--popup-alpha, 0.72));
   border-color: var(--popup-edge);
-  backdrop-filter: blur(22px) saturate(var(--glass-sat)) brightness(1.12);
-  -webkit-backdrop-filter: blur(22px) saturate(var(--glass-sat)) brightness(1.12);
+  backdrop-filter: blur(var(--popup-blur, 30px)) saturate(var(--glass-sat)) brightness(1.12);
+  -webkit-backdrop-filter: blur(var(--popup-blur, 30px)) saturate(var(--glass-sat)) brightness(1.12);
 }
 
 html.liquid-glass .bubble.mine {
@@ -4203,11 +4215,11 @@ html.dark .nav-pill {
     inset 0 -1px 1px rgba(0, 0, 0, 0.22);
 }
 
-/* Keep popup surfaces strictly lightest in dark mode */
-html.dark .ctx-menu,
-html.dark .sel-sheet,
-html.dark dialog,
-html.dark #toast {
+/* Keep popup surfaces strictly lightest in dark mode when Liquid Glass is off */
+html.dark:not(.liquid-glass) .ctx-menu,
+html.dark:not(.liquid-glass) .sel-sheet,
+html.dark:not(.liquid-glass) dialog,
+html.dark:not(.liquid-glass) #toast {
   background-color: var(--popup-bg);
 }
 
@@ -4409,11 +4421,19 @@ html[data-surface='dark'] nav .nav-pill {
   border-color: rgba(var(--c10-rgb), 0.45);
 }
 
-html[data-surface='dark'] dialog,
-html[data-surface='dark'] .sel-sheet,
-html[data-surface='dark'] .ctx-menu,
-html[data-surface='dark'] #toast {
+html[data-surface='dark']:not(.liquid-glass) dialog,
+html[data-surface='dark']:not(.liquid-glass) .sel-sheet,
+html[data-surface='dark']:not(.liquid-glass) .ctx-menu,
+html[data-surface='dark']:not(.liquid-glass) #toast {
   background-color: var(--popup-bg);
+  border-color: var(--popup-edge);
+  color: var(--ink);
+}
+
+html[data-surface='dark'].liquid-glass dialog,
+html[data-surface='dark'].liquid-glass .sel-sheet,
+html[data-surface='dark'].liquid-glass .ctx-menu,
+html[data-surface='dark'].liquid-glass #toast {
   border-color: var(--popup-edge);
   color: var(--ink);
 }
@@ -4421,6 +4441,12 @@ html[data-surface='dark'] #toast {
 html[data-surface='dark'] .stats-shell {
   --pie-stroke: rgba(var(--card-rgb), 0.92);
   background: rgba(var(--card-rgb), 0.95);
+}
+
+html[data-surface='dark'].liquid-glass .stats-shell {
+  background: rgba(var(--card-rgb), var(--glass-hi, 0.66));
+  backdrop-filter: blur(var(--glass-blur, 26px)) saturate(var(--glass-sat, 190%)) brightness(1.06);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 26px)) saturate(var(--glass-sat, 190%)) brightness(1.06);
 }
 
 html[data-surface='dark'] .swatch-orb {
@@ -4435,6 +4461,246 @@ html[data-surface='dark'] .sel-opt.active {
 
 html[data-surface='dark'] .sel-check {
   color: var(--c10);
+}
+
+/* =====================================================================
+   Progressive Blur Scrims & Frosted Liquid Glass Depth System
+   ===================================================================== */
+.prog-blur {
+  display: none;
+  position: fixed;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  pointer-events: none;
+  contain: layout style paint;
+}
+
+html.liquid-glass .prog-blur {
+  display: block;
+}
+
+.prog-blur > i {
+  position: absolute;
+  inset: 0;
+  display: block;
+  transform: translateZ(0);
+  will-change: backdrop-filter;
+}
+
+/* Top progressive blur behind pinned header (strongest at top edge, eased fade down) */
+.prog-blur-top {
+  top: 0;
+  height: calc(var(--header-h, 128px) + 34px);
+}
+
+.prog-blur-top::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(var(--bg-rgb, 244, 248, 249), 0.72) 0%,
+    rgba(var(--bg-rgb, 244, 248, 249), 0.56) 24%,
+    rgba(var(--bg-rgb, 244, 248, 249), 0.34) 48%,
+    rgba(var(--bg-rgb, 244, 248, 249), 0.15) 70%,
+    rgba(var(--bg-rgb, 244, 248, 249), 0.04) 88%,
+    rgba(var(--bg-rgb, 244, 248, 249), 0) 100%
+  );
+}
+
+html.dark .prog-blur-top::before {
+  background: linear-gradient(
+    to bottom,
+    rgba(var(--bg-rgb, 11, 18, 20), 0.78) 0%,
+    rgba(var(--bg-rgb, 11, 18, 20), 0.60) 26%,
+    rgba(var(--bg-rgb, 11, 18, 20), 0.36) 52%,
+    rgba(var(--bg-rgb, 11, 18, 20), 0.16) 74%,
+    rgba(var(--bg-rgb, 11, 18, 20), 0.04) 90%,
+    rgba(var(--bg-rgb, 11, 18, 20), 0) 100%
+  );
+}
+
+.prog-blur-top > i:nth-child(1) {
+  backdrop-filter: blur(calc(var(--glass-blur, 26px) * 0.32)) saturate(var(--glass-sat, 185%));
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 26px) * 0.32)) saturate(var(--glass-sat, 185%));
+  mask-image: linear-gradient(to bottom, #000 0%, #000 42%, rgba(0, 0, 0, 0.72) 58%, rgba(0, 0, 0, 0.36) 74%, rgba(0, 0, 0, 0.10) 88%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 42%, rgba(0, 0, 0, 0.72) 58%, rgba(0, 0, 0, 0.36) 74%, rgba(0, 0, 0, 0.10) 88%, transparent 100%);
+}
+
+.prog-blur-top > i:nth-child(2) {
+  backdrop-filter: blur(calc(var(--glass-blur, 26px) * 0.68)) saturate(var(--glass-sat, 185%));
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 26px) * 0.68)) saturate(var(--glass-sat, 185%));
+  mask-image: linear-gradient(to bottom, #000 0%, #000 26%, rgba(0, 0, 0, 0.66) 44%, rgba(0, 0, 0, 0.24) 60%, rgba(0, 0, 0, 0.04) 72%, transparent 78%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 26%, rgba(0, 0, 0, 0.66) 44%, rgba(0, 0, 0, 0.24) 60%, rgba(0, 0, 0, 0.04) 72%, transparent 78%);
+}
+
+.prog-blur-top > i:nth-child(3) {
+  backdrop-filter: blur(calc(var(--glass-blur, 26px) * 1.12)) saturate(var(--glass-sat, 185%));
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 26px) * 1.12)) saturate(var(--glass-sat, 185%));
+  mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.78) 18%, rgba(0, 0, 0, 0.32) 34%, rgba(0, 0, 0, 0.05) 46%, transparent 52%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.78) 18%, rgba(0, 0, 0, 0.32) 34%, rgba(0, 0, 0, 0.05) 46%, transparent 52%);
+}
+
+/* Bottom progressive blur behind floating pill nav dock (strongest at bottom edge, eased fade up) */
+.prog-blur-bottom {
+  bottom: 0;
+  height: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+
+.prog-blur-bottom::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    rgba(var(--bg-rgb, 244, 248, 249), 0.70) 0%,
+    rgba(var(--bg-rgb, 244, 248, 249), 0.50) 26%,
+    rgba(var(--bg-rgb, 244, 248, 249), 0.26) 52%,
+    rgba(var(--bg-rgb, 244, 248, 249), 0.09) 76%,
+    rgba(var(--bg-rgb, 244, 248, 249), 0) 100%
+  );
+}
+
+html.dark .prog-blur-bottom::before {
+  background: linear-gradient(
+    to top,
+    rgba(var(--bg-rgb, 11, 18, 20), 0.78) 0%,
+    rgba(var(--bg-rgb, 11, 18, 20), 0.56) 28%,
+    rgba(var(--bg-rgb, 11, 18, 20), 0.30) 54%,
+    rgba(var(--bg-rgb, 11, 18, 20), 0.10) 78%,
+    rgba(var(--bg-rgb, 11, 18, 20), 0) 100%
+  );
+}
+
+.prog-blur-bottom > i:nth-child(1) {
+  backdrop-filter: blur(calc(var(--glass-blur, 26px) * 0.32)) saturate(var(--glass-sat, 185%));
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 26px) * 0.32)) saturate(var(--glass-sat, 185%));
+  mask-image: linear-gradient(to top, #000 0%, #000 34%, rgba(0, 0, 0, 0.68) 54%, rgba(0, 0, 0, 0.30) 72%, rgba(0, 0, 0, 0.08) 88%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to top, #000 0%, #000 34%, rgba(0, 0, 0, 0.68) 54%, rgba(0, 0, 0, 0.30) 72%, rgba(0, 0, 0, 0.08) 88%, transparent 100%);
+}
+
+.prog-blur-bottom > i:nth-child(2) {
+  backdrop-filter: blur(calc(var(--glass-blur, 26px) * 0.68)) saturate(var(--glass-sat, 185%));
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 26px) * 0.68)) saturate(var(--glass-sat, 185%));
+  mask-image: linear-gradient(to top, #000 0%, #000 22%, rgba(0, 0, 0, 0.62) 40%, rgba(0, 0, 0, 0.22) 56%, rgba(0, 0, 0, 0.03) 68%, transparent 74%);
+  -webkit-mask-image: linear-gradient(to top, #000 0%, #000 22%, rgba(0, 0, 0, 0.62) 40%, rgba(0, 0, 0, 0.22) 56%, rgba(0, 0, 0, 0.03) 68%, transparent 74%);
+}
+
+.prog-blur-bottom > i:nth-child(3) {
+  backdrop-filter: blur(calc(var(--glass-blur, 26px) * 1.12)) saturate(var(--glass-sat, 185%));
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 26px) * 1.12)) saturate(var(--glass-sat, 185%));
+  mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, 0.78) 16%, rgba(0, 0, 0, 0.30) 32%, rgba(0, 0, 0, 0.04) 44%, transparent 50%);
+  -webkit-mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, 0.78) 16%, rgba(0, 0, 0, 0.30) 32%, rgba(0, 0, 0, 0.04) 44%, transparent 50%);
+}
+
+/* Richer frosted blurry Liquid Glass across nav, stats, popups, overlays & backdrops */
+html.liquid-glass nav {
+  background: rgba(var(--popup-rgb, 248, 251, 251), var(--popup-alpha, 0.62));
+  backdrop-filter: blur(max(var(--popup-blur, 28px), 24px)) saturate(var(--glass-sat, 195%)) brightness(1.06);
+  -webkit-backdrop-filter: blur(max(var(--popup-blur, 28px), 24px)) saturate(var(--glass-sat, 195%)) brightness(1.06);
+}
+
+html.dark.liquid-glass nav,
+html[data-surface='dark'].liquid-glass nav {
+  background: rgba(var(--popup-rgb, 30, 51, 54), var(--popup-alpha, 0.64));
+  backdrop-filter: blur(max(var(--popup-blur, 28px), 24px)) saturate(var(--glass-sat, 195%)) brightness(1.12);
+  -webkit-backdrop-filter: blur(max(var(--popup-blur, 28px), 24px)) saturate(var(--glass-sat, 195%)) brightness(1.12);
+}
+
+html.liquid-glass .stats-shell {
+  background: rgba(var(--card-rgb, 255, 255, 255), var(--glass-hi, 0.62));
+  backdrop-filter: blur(var(--glass-blur, 26px)) saturate(var(--glass-sat, 190%)) brightness(1.04);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 26px)) saturate(var(--glass-sat, 190%)) brightness(1.04);
+}
+
+html.dark.liquid-glass .stats-shell {
+  background: rgba(var(--card-rgb), var(--glass-hi, 0.64));
+  backdrop-filter: blur(var(--glass-blur, 26px)) saturate(var(--glass-sat, 190%)) brightness(1.08);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 26px)) saturate(var(--glass-sat, 190%)) brightness(1.08);
+}
+
+html.liquid-glass dialog,
+html.liquid-glass .sel-sheet,
+html.liquid-glass .ctx-menu,
+html.liquid-glass #toast {
+  background: rgba(var(--popup-rgb, 255, 255, 255), var(--popup-alpha, 0.72));
+  backdrop-filter: blur(var(--popup-blur, 30px)) saturate(var(--glass-sat, 195%)) brightness(1.06);
+  -webkit-backdrop-filter: blur(var(--popup-blur, 30px)) saturate(var(--glass-sat, 195%)) brightness(1.06);
+}
+
+html.dark.liquid-glass dialog,
+html.dark.liquid-glass .sel-sheet,
+html.dark.liquid-glass .ctx-menu,
+html.dark.liquid-glass #toast,
+html[data-surface='dark'].liquid-glass dialog,
+html[data-surface='dark'].liquid-glass .sel-sheet,
+html[data-surface='dark'].liquid-glass .ctx-menu,
+html[data-surface='dark'].liquid-glass #toast {
+  background: rgba(var(--popup-rgb, 30, 51, 54), var(--popup-alpha, 0.74));
+  backdrop-filter: blur(var(--popup-blur, 30px)) saturate(var(--glass-sat, 195%)) brightness(1.12);
+  -webkit-backdrop-filter: blur(var(--popup-blur, 30px)) saturate(var(--glass-sat, 195%)) brightness(1.12);
+}
+
+html.liquid-glass dialog::backdrop,
+html.liquid-glass .sel-backdrop {
+  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+}
+
+html.liquid-glass .ctx-backdrop {
+  backdrop-filter: blur(14px) saturate(145%);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
+}
+
+/* Frosted progressive overlays & soft scroll-edge fade inside picker sheets */
+html.liquid-glass .overlay {
+  background: rgba(var(--bg-rgb, 244, 248, 249), 0.76);
+  backdrop-filter: blur(calc(var(--glass-blur, 26px) * 0.92)) saturate(var(--glass-sat, 185%));
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 26px) * 0.92)) saturate(var(--glass-sat, 185%));
+}
+
+html.dark.liquid-glass .overlay {
+  background: rgba(var(--popup-rgb, 30, 51, 54), 0.78);
+}
+
+html.liquid-glass .overlay.top::before,
+html.liquid-glass .overlay.top::after {
+  content: '';
+  position: fixed;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+html.liquid-glass .overlay.top::before {
+  top: 0;
+  height: calc(36px + env(safe-area-inset-top, 0px));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.55) 45%, rgba(0, 0, 0, 0.12) 80%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.55) 45%, rgba(0, 0, 0, 0.12) 80%, transparent 100%);
+}
+
+html.liquid-glass .overlay.top::after {
+  bottom: 0;
+  height: calc(40px + env(safe-area-inset-bottom, 0px));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, 0.55) 45%, rgba(0, 0, 0, 0.12) 80%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, 0.55) 45%, rgba(0, 0, 0, 0.12) 80%, transparent 100%);
+}
+
+html.liquid-glass .sel-list {
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 18px, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18px, #000 calc(100% - 22px), transparent 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prog-blur > i {
+    will-change: auto;
+  }
 }
 
 

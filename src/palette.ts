@@ -671,6 +671,8 @@ export function applyPalette(dark: boolean, id = getPaletteId(), customHex = get
   s.setProperty('--main-strong', activeStrong);
   s.setProperty('--accent', activeAccent);
   s.setProperty('--gold', activeGold);
+  const [bgr, bgg, bgb] = hexToRgb(bg);
+  s.setProperty('--bg-rgb', `${bgr}, ${bgg}, ${bgb}`);
   s.setProperty('--main-rgb', `${mr}, ${mg}, ${mb}`);
   s.setProperty('--card-rgb', `${cr}, ${cg}, ${cb}`);
   s.setProperty('--edge', cardIsDark ? rgba(hslToHex(h, clamp(rawS * 0.25, 6, 20), 86), 0.14) : rgba(ink, 0.12));
