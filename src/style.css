@@ -353,18 +353,19 @@ html.dark .splash {
 }
 
 .splash-mark {
+  display: block;
   border-radius: 17px;
   margin-bottom: 6px;
   box-shadow:
-    0 12px 30px -8px rgba(20, 22, 27, 0.34),
-    0 2px 6px rgba(20, 22, 27, 0.14);
+    0 16px 38px -10px var(--primary-shadow, rgba(18, 38, 40, 0.34)),
+    0 2px 8px rgba(20, 22, 27, 0.16);
   animation: splash-rise 0.55s var(--ease) both;
 }
 
 html.dark .splash-mark {
   box-shadow:
-    0 14px 36px -8px rgba(0, 0, 0, 0.65),
-    0 0 0 1px rgba(255, 255, 255, 0.10);
+    0 18px 42px -10px rgba(0, 0, 0, 0.68),
+    0 0 0 1px rgba(255, 255, 255, 0.12);
 }
 
 .splash-title {
@@ -377,11 +378,24 @@ html.dark .splash-mark {
 }
 
 .splash-by {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   font-size: var(--fs-sm);
-  font-weight: 500;
-  letter-spacing: 0.02em;
+  font-weight: 600;
+  letter-spacing: 0.025em;
   color: var(--muted);
   animation: splash-rise 0.55s 0.16s var(--ease) both;
+}
+
+.splash-by::before,
+.splash-by::after {
+  content: '';
+  width: 18px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--logo-dot, var(--gold));
+  opacity: 0.8;
 }
 
 .splash-bar {
@@ -400,7 +414,7 @@ html.dark .splash-mark {
   width: 48%;
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, var(--main), var(--gold));
+  background: linear-gradient(90deg, var(--logo-2, var(--main)), var(--logo-dot, var(--gold)));
   transform: translateX(-110%);
   animation: splash-sweep 1.25s ease-in-out infinite;
 }
@@ -733,8 +747,9 @@ h1 {
 
 .brand-mark {
   flex-shrink: 0;
-  box-shadow: 0 4px 14px rgba(20, 22, 27, 0.24);
+  display: block;
   border-radius: 10px;
+  box-shadow: 0 5px 16px -4px var(--primary-shadow, rgba(20, 22, 27, 0.24));
 }
 
 .brand-text {

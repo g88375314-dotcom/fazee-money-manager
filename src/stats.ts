@@ -4,7 +4,7 @@ import { people } from './udhaar';
 import { getChartColors } from './palette';
 
 type Ctx = { esc: (s: unknown) => string; rs: (p: number) => string; now: () => string; refresh: () => Promise<void> };
-type Mode = 'monthly' | 'weekly' | 'yearly';
+type Mode = 'monthly' | 'weekly' | 'yearly' | 'overall';
 type StatTab = 'income' | 'expense';
 
 const PIE_COLORS = [
@@ -190,11 +190,13 @@ export async function statsScreen(screen: HTMLElement, c: Ctx) {
   } else if (mode === 'weekly') {
     [from, to] = weekRange(periodAnchor);
     periodTitle = `${shortDay(from)} – ${shortDay(to)}`;
-  } else {
+  } else if (mode === 'yearly') {
     const yr = periodAnchor.slice(0, 4);
     from = `${yr}-01-01`;
     to = `${yr}-12-31`;
     periodTitle = yr;
+  } else {
+    periodTitle = 'All time';
   }
 
   const [rows, allCats] = await Promise.all([
@@ -205,6 +207,7 @@ export async function statsScreen(screen: HTMLElement, c: Ctx) {
   const catById = new Map<number, any>(allCats.map((k) => [k.id, k]));
 
   const inRange = (r: any) => {
+    if (mode === 'overall') return true;
     const d = r.date.slice(0, 10);
     return d >= from && d <= to;
   };
@@ -370,14 +373,15 @@ export async function statsScreen(screen: HTMLElement, c: Ctx) {
     <div class="stats-shell">
       <div class="stats-period-bar">
         <div class="stats-period-nav">
-          <button type="button" class="stats-nav-btn" data-step="-1" aria-label="Previous period">‹</button>
+          ${mode === 'overall' ? '' : '<button type="button" class="stats-nav-btn" data-step="-1" aria-label="Previous period">‹</button>'}
           <span class="stats-period-title">${c.esc(periodTitle)}</span>
-          <button type="button" class="stats-nav-btn" data-step="1" aria-label="Next period">›</button>
+          ${mode === 'overall' ? '' : '<button type="button" class="stats-nav-btn" data-step="1" aria-label="Next period">›</button>'}
         </div>
         <select id="statsMode" class="stats-mode-select" aria-label="Time range">
           <option value="monthly" ${mode === 'monthly' ? 'selected' : ''}>Monthly</option>
           <option value="weekly" ${mode === 'weekly' ? 'selected' : ''}>Weekly</option>
           <option value="yearly" ${mode === 'yearly' ? 'selected' : ''}>Yearly</option>
+          <option value="overall" ${mode === 'overall' ? 'selected' : ''}>Overall</option>
         </select>
       </div>
 
@@ -391,7 +395,7 @@ export async function statsScreen(screen: HTMLElement, c: Ctx) {
       </div>
 
       <div class="stats-pie-wrap">
-        ${tabTotal > 0 ? renderPieSvg(groups, tabTotal, c.esc) : `<p class="muted-note stats-empty">No ${activeTab === 'income' ? 'income' : 'expenses'} in this period.</p>`}
+        ${tabTotal > 0 ? renderPieSvg(groups, tabTotal, c.esc) : `<p class="muted-note stats-empty">No ${activeTab === 'income' ? 'income' : 'expenses'} ${mode === 'overall' ? 'recorded yet' : 'in this period'}.</p>`}
       </div>
 
       ${groups.length ? `<div class="stats-cat-list">${listHtml}</div>` : ''}
@@ -425,6 +429,7 @@ export async function statsScreen(screen: HTMLElement, c: Ctx) {
   // Wire controls
   screen.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => {
     b.onclick = () => {
+      if (mode === 'overall') return;
       const n = Number(b.dataset.step);
       if (mode === 'monthly') periodAnchor = shiftMonth(periodAnchor.slice(0, 7), n) + '-01';
       else if (mode === 'weekly') periodAnchor = shiftDays(periodAnchor, n * 7);

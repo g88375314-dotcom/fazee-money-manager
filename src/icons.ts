@@ -2,13 +2,43 @@ const svg = (d: string, size = 18, extra = '') =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${d}</svg>`;
 
 export const icons = {
-  logo: `<svg class="brand-mark" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-    <rect width="32" height="32" rx="10" fill="url(#fazee-g)"/>
-    <path d="M10 10.5h12M10 16h8.5M10 10.5v11.5" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="21" cy="20.5" r="2.5" style="fill:var(--logo-dot,#DFBE82)"/>
-    <defs><linearGradient id="fazee-g" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
-      <stop style="stop-color:var(--logo-1,#1E2027)"/><stop offset="1" style="stop-color:var(--logo-2,#2B676B)"/>
-    </linearGradient></defs>
+  logo: `<svg class="brand-mark" width="36" height="36" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+    <defs>
+      <clipPath id="fazee-clip"><rect width="64" height="64" rx="16"/></clipPath>
+      <linearGradient id="fazee-bg" x1="4" y1="2" x2="60" y2="62" gradientUnits="userSpaceOnUse">
+        <stop style="stop-color:var(--logo-1,#122628)"/>
+        <stop offset="0.55" style="stop-color:color-mix(in srgb, var(--logo-1,#122628) 55%, var(--logo-2,#257276))"/>
+        <stop offset="1" style="stop-color:var(--logo-2,#257276)"/>
+      </linearGradient>
+      <linearGradient id="fazee-top" x1="12" y1="11" x2="50" y2="28" gradientUnits="userSpaceOnUse">
+        <stop stop-color="#FFFFFF"/>
+        <stop offset="1" stop-color="#E4EDF2"/>
+      </linearGradient>
+      <linearGradient id="fazee-leaf" x1="12" y1="48" x2="40" y2="26" gradientUnits="userSpaceOnUse">
+        <stop style="stop-color:var(--logo-2,#257276)"/>
+        <stop offset="1" style="stop-color:var(--logo-dot,#E2C286)"/>
+      </linearGradient>
+      <linearGradient id="fazee-bar" x1="30" y1="54" x2="56" y2="26" gradientUnits="userSpaceOnUse">
+        <stop style="stop-color:var(--logo-2,#257276)"/>
+        <stop offset="1" style="stop-color:var(--logo-dot,#E2C286)"/>
+      </linearGradient>
+    </defs>
+    <g clip-path="url(#fazee-clip)">
+      <rect width="64" height="64" fill="url(#fazee-bg)"/>
+      <path d="M-4 32 C2 12, 16 0, 38 -4 L-4 -4 Z" fill="var(--logo-dot,#E2C286)" fill-opacity="0.18"/>
+      <path d="M64 14 C44 24, 22 40, -2 62 L-2 68 L68 68 Z" fill="#000000" fill-opacity="0.18"/>
+      <path d="M22 68 C42 62, 56 48, 68 28 L68 68 Z" fill="var(--logo-dot,#E2C286)" fill-opacity="0.22"/>
+      <path d="M11 32.5 C11 18.5 18 11 33.5 11 H49.5 C46 19.2 39.8 22.8 30.5 22.8 C21.5 22.8 15.5 25.8 11 32.5 Z" fill="url(#fazee-top)"/>
+      <path d="M11.8 50.5 C12.8 36 20.8 27 38.5 26.8 C35.5 39.6 26.8 47.6 13.8 49.4 Z" fill="url(#fazee-leaf)"/>
+      <path d="M13 49 C18.5 41 25.5 35 34.8 30" stroke="url(#fazee-bg)" stroke-width="2.3" stroke-linecap="round"/>
+      <rect x="30" y="45" width="4.6" height="9" rx="1.6" fill="url(#fazee-bar)" fill-opacity="0.46"/>
+      <rect x="36.8" y="40.5" width="4.6" height="13.5" rx="1.6" fill="url(#fazee-bar)" fill-opacity="0.68"/>
+      <rect x="43.6" y="35.5" width="4.6" height="18.5" rx="1.6" fill="url(#fazee-bar)" fill-opacity="0.86"/>
+      <rect x="50.4" y="29.8" width="4.6" height="24.2" rx="1.6" fill="url(#fazee-bar)"/>
+      <path d="M27.5 45 C36 41.2 44.2 35.2 52.2 25.6" stroke="var(--logo-dot,#E2C286)" stroke-width="2.8" stroke-linecap="round"/>
+      <path d="M47 25.8 L54.6 22.6 L53.6 30.6 Z" fill="var(--logo-dot,#E2C286)"/>
+    </g>
+    <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="15.25" stroke="rgba(255,255,255,0.22)" stroke-width="1.5"/>
   </svg>`,
   pencil: svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/>', 16),
   undo: svg('<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>', 16),
