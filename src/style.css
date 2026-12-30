@@ -615,24 +615,37 @@ html.has-chat-bg header .header-icon-btn {
   font-variant-numeric: tabular-nums;
 }
 
-.ring-svg {
+.ring-wrap {
+  position: relative;
   width: 40px;
   height: 40px;
   flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  transition: width 0.2s var(--ease), height 0.2s var(--ease);
+}
+
+.ring-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   display: block;
 }
 
 .ring-track {
   fill: none;
   stroke: var(--surface-soft);
-  stroke-width: 3.6;
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
 }
 
 .ring-fill {
   fill: none;
   stroke: var(--main);
-  stroke-width: 3.6;
+  stroke-width: 3px;
   stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
   transform: rotate(-90deg);
   transform-origin: 50% 50%;
   transition: stroke-dashoffset 0.35s var(--ease), stroke 0.2s var(--ease);
@@ -647,19 +660,24 @@ html.has-chat-bg header .header-icon-btn {
 }
 
 .ring-pct {
+  position: relative;
+  z-index: 1;
   font-size: var(--fs-xs);
   font-weight: 800;
-  fill: var(--ink);
+  line-height: 1;
+  color: var(--ink);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
+  white-space: nowrap;
+  transform-origin: center center;
 }
 
 .ring-pct.warn {
-  fill: var(--tone-warn-ink);
+  color: var(--tone-warn-ink);
 }
 
 .ring-pct.over {
-  fill: var(--danger);
+  color: var(--danger);
 }
 
 .acc-strip {
